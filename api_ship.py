@@ -82,6 +82,11 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7""", *q.params)
     out["prods"] = await _prods(con, {r["product_id"] for r in rows})
     out["whs"] = {str(r["id"]): r["name"] for r in await con.fetch("SELECT id, name FROM warehouses")}
     out["unbound"] = await _unbound(con, f)
+    nm = {r["product_id"] for r in rows if r["m"] == 0}
+    if nm:                                   # nega «matritsada yo'q» — signallardagi kabi izoh
+        from api_supply import _mx_hints
+        h = await _mx_hints(con, {(p, out["prods"][str(p)][0]) for p in nm if str(p) in out["prods"]})
+        out["mx"] = {str(k): v for k, v in h.items()}
     return out
 
 

@@ -1767,23 +1767,27 @@ function pkRenderIds() {
 }
 // --- kirim faylida nomi topilmagan tovarlar: bog'lash ---
 function pkSubSeg() {
-  const n1 = PK.list ? PK.list.items.length : 0, n2 = PK.kir ? PK.kir.items.length : 0;
-  if (!n2 && PK.kind !== 'kir') return '';
-  return `<div class="seg mini pksub"><button data-pkk="id" aria-pressed="${PK.kind !== 'kir'}">Tovar ID'lar · ${n1}</button><button data-pkk="kir" aria-pressed="${PK.kind === 'kir'}">Kirim / Artel kodi · ${n2}</button></div>`;
+  const n1 = PK.list ? PK.list.items.length : 0, ki = PK.kir ? PK.kir.items : [];
+  const n2 = ki.filter(x => x.src !== 'a').length, n3 = ki.filter(x => x.src === 'a').length;
+  if (!n2 && !n3 && PK.kind === 'id') return '';
+  const b = (k, l, n) => `<button data-pkk="${k}" aria-pressed="${(PK.kind || 'id') === k}">${l} · ${n}</button>`;
+  return `<div class="seg mini pksub">${b('id', "Tovar ID'lar", n1)}${n2 || PK.kind === 'kir' ? b('kir', 'Kirim nomi', n2) : ''}${n3 || PK.kind === 'art' ? b('art', 'Artel kodi', n3) : ''}</div>`;
 }
 function pkRenderList() {
   const host = $('pkBody');
   if (PK.bind) return pkRenderBind();
-  if (PK.kind === 'kir') pkRenderKir(); else pkRenderIds();
+  if (PK.kind === 'kir' || PK.kind === 'art') pkRenderKir(); else pkRenderIds();
   host.insertAdjacentHTML('afterbegin', pkSubSeg());
   host.querySelectorAll('[data-pkk]').forEach(b => b.onclick = () => { if (PK.kind === b.dataset.pkk) return; PK.kind = b.dataset.pkk; PK.res = null; pkRenderList(); window.scrollTo(0, 0); });
 }
 function pkRenderKir() {
-  const host = $('pkBody'), K = PK.kir;
+  const host = $('pkBody'), art = PK.kind === 'art';
   const res = PK.res ? `<div class="card pkok">${PK.res}</div>` : '';
-  if (!K) { host.innerHTML = `<div class="empty">Yuklanmoqda…</div>`; return; }
-  if (!K.items.length) { host.innerHTML = res + `<div class="card"><div class="empty">Kirimda nomi topilmagan tovar yo'q 👍</div></div>`; return; }
-  host.innerHTML = res + `<div class="hint pkh">Omborga kirim faylidagi tovar nomi yoki Artel jo'natmasidagi kod spravochnikda topilmadi. Bog'lasangiz — darhol ulanadi va eslab qolinadi.</div>
+  if (!PK.kir) { host.innerHTML = `<div class="empty">Yuklanmoqda…</div>`; return; }
+  const K = {items: PK.kir.items.filter(x => (x.src === 'a') === art)};
+  if (!K.items.length) { host.innerHTML = res + `<div class="card"><div class="empty">${art ? "Bog'lanmagan Artel kodi yo'q 👍" : "Kirimda nomi topilmagan tovar yo'q 👍"}</div></div>`; return; }
+  host.innerHTML = res + `<div class="hint pkh">${art ? "Artel jo'natmasidagi kod «Artel kodi ↔ Товар ид» jadvalida yo'q. Bog'lasangiz — jo'natmalari darhol ulanadi va kod eslab qolinadi (jadvalni qayta yuklasangiz ham bo'ladi)."
+      : "Omborga kirim faylidagi tovar nomi spravochnikda topilmadi. Bog'lasangiz — kirimi darhol ulanadi, nom va «Товар коди» eslab qolinadi."}</div>
     <div class="pkl">${K.items.map((x, i) => `<div class="pkr"><div><b>${esc(x.name)}</b>
       <span class="m">${x.src === 'a' ? `Artel kodi ${esc(x.codes)}` : `${esc(x.cat || '—')} · ${esc(x.brand || '—')}${x.codes ? ` · kod ${esc(x.codes)}` : ''}`}</span>
       <div><span class="pkc q">${x.src === 'a' ? "jo'natma" : 'kirim'} ${nf0.format(Math.round(x.qty))} dona${x.usd ? ' · ' + usd(x.usd) : ''}</span>${x.orders ? `<span class="pkc">${x.orders} ${x.src === 'a' ? 'hujjat' : 'zakaz'}</span>` : ''}</div></div>
@@ -1800,7 +1804,7 @@ async function pkBindOpen(x) {
 function pkRenderBind() {
   const B = PK.bind, x = B.x;
   const opt = c => `<button class="pkcand${B.sel === c.id ? ' on' : ''}" data-sel="${c.id}"><span><b>${esc(c.name)}</b><br><span class="hint">ID ${c.id} · ${esc(c.cat || '')}${c.score != null ? ` · ${c.score}% o'xshash` : ''}</span></span>${B.sel === c.id ? '<span>✓</span>' : ''}</button>`;
-  $('pkBody').innerHTML = `<button class="tchip back" id="pkBback">‹ Kirim / Artel kodi</button>
+  $('pkBody').innerHTML = `<button class="tchip back" id="pkBback">‹ ${x.src === 'a' ? 'Artel kodi' : 'Kirim nomi'}</button>
   <div class="card pkform">
     <div><b class="pkt">${esc(x.name)}</b><div class="hint">${x.src === 'a' ? `Artel jo'natmasida · kod ${esc(x.codes)}` : `kirim faylida${x.codes ? ` · kod ${esc(x.codes)}` : ''} · ${esc(x.cat || '—')} · ${esc(x.brand || '—')}`}</div>
       <div><span class="pkc q">kirim ${nf0.format(Math.round(x.qty))} dona${x.usd ? ' · ' + usd(x.usd) : ''}</span>${x.orders ? `<span class="pkc">${x.orders} zakaz</span>` : ''}</div></div>
@@ -2098,7 +2102,8 @@ function tmKirim(host) {
   host.querySelectorAll('.tmbars rect').forEach((r, i) => r.addEventListener('pointerdown', () => { const x = d.daily[i]; $('tmTip').textContent = `${dm(x[0])} · ${usd(x[1])} · ${nf0.format(x[2])} dona`; }));
 }
 // nega «matritsada yo'q» (api_supply._mx_hints)
-const mxWhy = m => !m ? '' : m.k === 'id' ? `<br><b class="bad">⚠ Matritsada shu nom boshqa ID bilan: ${m.id} (${m.n} filial) — spravochnikda ikki ID, kirim boshqasiga tushgan</b>`
+const mxWhy = m => !m ? '' : m.k === 'sim' ? `<br><b class="bad">⚠ Matritsada o'xshashi bor: ${esc(m.name)}${m.id ? ` (ID ${m.id})` : ' (ID bog\'lanmagan)'}, ${m.n} filial — shu tovar (ID) emas</b>`
+  : m.k === 'id' ? `<br><b class="bad">⚠ Matritsada shu nom boshqa ID bilan: ${m.id} (${m.n} filial) — spravochnikda ikki ID, kirim boshqasiga tushgan</b>`
   : m.k === 'pend' ? `<br><b class="bad">⚠ Matritsada bor (${m.n} filial), lekin ID bog'lanmagan${m.ext ? ` (Товар ИД ${m.ext})` : ''} — 📥 → ⏳ Kutayotgan</b>`
   : `<br>matritsada faqat boshqa omborlar filiallarida (${m.n} filial)`;
 function tmSignals(host) {
@@ -2185,7 +2190,7 @@ function shWire(host, again) {
   tmWire(host);
   host.querySelectorAll('[data-so]').forEach(b => b.onclick = () => { const k = b.dataset.so; SH.open.has(k) ? SH.open.delete(k) : SH.open.add(k); again(); });
   const u = $('shUnb');
-  if (u) u.onclick = () => { if (!META.can_upload) return; PK.kind = 'kir'; PK.form = null; PK.bind = null; setView('upload'); upSec('k'); };
+  if (u) u.onclick = () => { if (!META.can_upload) return; PK.kind = 'art'; PK.form = null; PK.bind = null; setView('upload'); upSec('k'); };
 }
 const shHead = (k, lvl, name, sub, r1, r2) => { const op = SH.open.has(k);
   return `<button class="tmrow tmsg l${lvl}" data-so="${esc(k)}"><span class="a"><b>${op ? '▾' : '▸'} ${name}</b><span class="h">${sub}</span></span>
@@ -2241,7 +2246,7 @@ async function tmZakaz(host) {
   const where = r => (r[2] ? shWh(d, r[2]) : r[3] ? 'Filialga: ' + shCap(r[4]) : "Manzil noma'lum: " + shCap(r[4]));
   const grp = (key, name) => { const G = new Map(); for (const r of rows) { const k = key(r); const g = G.get(k) || {k, name: name(r), usd: 0, qty: 0, rows: []}; g.usd += r[8]; g.qty += r[7]; g.rows.push(r); G.set(k, g); } return [...G.values()]; };
   const prodRow = r => { const p = P[r[6]] || ['ID ' + r[6]];
-    return shItem(`${r[9] === 0 ? '<span class="bad">🚫</span> ' : ''}${esc(p[0])}`, `${SH.g === 'c' ? esc(where(r)) + ' · ' : ''}№ ${r[0]} · ${dm(r[1])}`, usd(r[8]), `${nf0.format(r[7])} dona`); };
+    return shItem(`${r[9] === 0 ? '<span class="bad">🚫</span> ' : ''}${esc(p[0])}`, `ID ${r[6]} · ${SH.g === 'c' ? esc(where(r)) + ' · ' : ''}№ ${r[0]} · ${dm(r[1])}${r[9] === 0 ? (mxWhy((d.mx || {})[r[6]]) || '<br>shu ombor filiallari matritsasida bu ID ham, nomi ham yo\'q') : ''}`, usd(r[8]), `${nf0.format(r[7])} dona`); };
   const docsOf = (g, k0) => { const D = new Map(); for (const r of g.rows) { const x = D.get(r[0]) || {doc: r[0], date: r[1], base: r[5], usd: 0, qty: 0, rows: []}; x.usd += r[8]; x.qty += r[7]; x.rows.push(r); D.set(r[0], x); }
     return [...D.values()].sort((a, b) => a.date.localeCompare(b.date)).map(x => { const k = k0 + '|' + x.doc, a = age(x.date);
       return shHead(k, 2, `№ ${x.doc} · ${dm(x.date)}`, `${a} kundan beri kutilmoqda${x.base ? ` · ${esc(x.base)} bazasi` : ''}${a > 7 ? ' <span class="pill2 y">⏳ uzoq</span>' : ''}${x.rows.some(r => r[9] === 0) ? ' <span class="pill2 nx">🚫 matritsada yo\'q</span>' : ''}`, usd(x.usd), `${nf0.format(x.qty)} dona`)

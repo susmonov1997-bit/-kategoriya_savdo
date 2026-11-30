@@ -150,8 +150,9 @@ async def _mx_hints(con, prods: set) -> dict:
         if k:
             want.setdefault(k, []).append(pid)
     by = {}
-    for r in await con.fetch("SELECT product_name, product_id, max(product_ext) ext, count(DISTINCT branch_name) n "
-                             "FROM matrix_rows GROUP BY 1, 2"):
+    allm = await con.fetch("SELECT product_name, product_id, max(product_ext) ext, count(DISTINCT branch_name) n "
+                           "FROM matrix_rows GROUP BY 1, 2")
+    for r in allm:
         k = loose_key(r["product_name"])
         if k in want:
             by.setdefault(k, []).append(r)
@@ -167,6 +168,22 @@ async def _mx_hints(con, prods: set) -> dict:
                 out[pid] = {"k": "pend", "ext": r["ext"], "n": r["n"]}
             elif other.get(pid):
                 out[pid] = {"k": "other", "n": other[pid]}
+    # nomi ham mos emas — model kodi bo'yicha o'xshashi (masalan boshqa rang / boshqa ID bilan yozilgan)
+    import re
+    from api_pending import _model_tokens
+    cmp_ = lambda s: re.sub(r"[^0-9a-zа-я]", "", (s or "").lower())  # noqa: E731
+    lst = None
+    for pid, name in prods:
+        if pid in out:
+            continue
+        if lst is None:
+            lst = [(cmp_(r["product_name"]), r) for r in allm]
+        for t in _model_tokens(name)[:2]:
+            c = [r for lk, r in lst if t in lk and r["product_id"] != pid]
+            if c:
+                r = max(c, key=lambda r: r["n"])
+                out[pid] = {"k": "sim", "name": r["product_name"], "id": r["product_id"], "n": r["n"]}
+                break
     return out
 
 
@@ -257,7 +274,8 @@ def signals_xlsx(items: list[dict], status: str) -> bytes:
     for x in sorted(items, key=lambda x: (x["cat"] or "", x["brand"] or "", x["name"] or "", -(x["data"].get("usd") or 0))):
         d = x["data"]
         m = x.get("mx") or {}
-        why = (f"Matritsada shu nom boshqa ID bilan: {m['id']} ({m['n']} filial)" if m.get("k") == "id" else
+        why = (f"Matritsada o'xshashi: {m['name']} (ID {m['id']}, {m['n']} filial)" if m.get("k") == "sim" else
+               f"Matritsada shu nom boshqa ID bilan: {m['id']} ({m['n']} filial)" if m.get("k") == "id" else
                f"Matritsada bor ({m['n']} filial), ID bog'lanmagan" + (f" (Товар ИД {m['ext']})" if m.get("ext") else "")
                if m.get("k") == "pend" else f"Faqat boshqa omborlar filiallari matritsasida ({m['n']} filial)"
                if m.get("k") == "other" else "")

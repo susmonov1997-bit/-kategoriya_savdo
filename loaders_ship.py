@@ -28,15 +28,21 @@ SUPPLIER = "Тошкент Artel КБТ"          # kirim faylidagi nom bilan bi
 MUST = {"ДатаДокум", "Материал", "КумулКлчЗк", "Статус"}
 STATUS = {"исполнено": "done", "частично поставлено": "part", "в работе": "work"}
 # manzil (PO matnidagi shahar) → ombor nomining boshi; filialning o'ziga boradiganlar
-DEST_WH = {"коканд": "кукон", "қўқон": "кукон", "кашкадарё": "гузор", "кашкадарья": "гузор", "қашқадарё": "гузор",
-           "гузор": "гузор", "самарканд": "самарканд", "самаркард": "самарканд", "самарқанд": "самарканд",
-           "охангарон": "охангарон", "оҳангарон": "охангарон", "хоразм": "хоразм", "ургенч": "хоразм"}
-DIRECT = {"наманган", "фаргона", "фарғона", "фергана"}
+# kalit — shahar nomining boshi (fayl qisqartiradi: «Охан», «Охангар», «Кашкад», «Самар»)
+DEST_WH = [("кок", "кукон"), ("қўқ", "кукон"), ("кук", "кукон"), ("кашк", "гузор"), ("қашқ", "гузор"), ("гуз", "гузор"),
+           ("самар", "самарканд"), ("самарқ", "самарканд"), ("охан", "охангарон"), ("оҳан", "охангарон"),
+           ("хораз", "хоразм"), ("ургенч", "хоразм")]
+DIRECT = ("наман", "фарг", "фарғ", "ферг")
 _PO = re.compile(r"^\s*(?:биг|big|артчик|artchik|арт\s*чик|климат|climate)?\s*ишонч\s+", re.I)
 
 
+def _po_col(headers) -> str | None:
+    """«Номер заказа на поставку» / «№ заказа на поставку» (Artel hisobotida ikkalasi ham uchraydi)."""
+    return next((h for h in headers if h and "заказа на поставку" in h and not h.startswith("№-")), None)
+
+
 def is_ship_file(headers: set[str]) -> bool:
-    return MUST <= headers and "Номер заказа на поставку" in headers
+    return MUST <= headers and _po_col(headers) is not None
 
 
 def parse_dest(po: str | None) -> tuple[str | None, str | None]:
@@ -46,8 +52,11 @@ def parse_dest(po: str | None) -> tuple[str | None, str | None]:
         return None, None
     s2 = _PO.sub("", s)
     city, _, rest = s2.partition(" с ")
-    base = re.match(r"\s*(\S+)\s+баз", rest)
-    return (city.strip() or None), (base.group(1) if base else None)
+    w = rest.split()
+    base = None
+    if w and not re.match(r"^\d", w[0]):
+        base = "Т парк" if w[0].lower() == "т" and len(w) > 1 and w[1].lower().startswith("парк") else w[0]
+    return (city.strip() or None), base
 
 
 def _date(v):
@@ -123,9 +132,12 @@ def _parse(data: bytes) -> tuple[pd.DataFrame, int]:
         if required:
             raise LoaderError(f"«{name}» ustuni yo'q")
         return None
+    po = _po_col(head)
+    if po is None:
+        raise LoaderError("«Номер заказа на поставку» ustuni yo'q")
     c = {k: col(k, k in MUST) for k in ("ДатаДокум", "Материал", "Название", "КумулКлчЗк", "Цена нетто", "СтоимНетто",
-                                         "Документ", "Поз.", "Номер заказа на поставку", "Статус", "ВТДк", "Вал.",
-                                         "Торговый дом")}
+                                         "Документ", "Поз.", "Статус", "ВТДк", "Вал.", "Торговый дом")}
+    c["Номер заказа на поставку"] = head.index(po)
     body = raw.iloc[hi + 1:]
     g = lambda k: body.iloc[:, c[k]] if c[k] is not None else pd.Series([None] * len(body), index=body.index)  # noqa: E731
     df = pd.DataFrame({
@@ -171,9 +183,9 @@ async def load_ship(pool, data: bytes, file_name: str | None, tg_user_id: int | 
                 whs = [(r["id"], name_key(r["name"]) or "") for r in await con.fetch("SELECT id, name FROM warehouses")]
 
                 def wh_of(k):
-                    if k in DIRECT:
+                    if k.startswith(DIRECT):
                         return None, True
-                    pref = DEST_WH.get(k)
+                    pref = next((w for p, w in DEST_WH if k.startswith(p)), None)
                     if pref:
                         for wid, wn in whs:
                             if wn.startswith(pref):
