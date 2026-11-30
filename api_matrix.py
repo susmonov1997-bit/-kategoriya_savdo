@@ -603,16 +603,22 @@ def order_xlsx(d: dict, ship: list) -> bytes:
           [[w["name"], w["pos"], round(w["m"]), round(w["s"]), round(w["h"]), round(w.get("t", 0)), round(w.get("o", 0)),
             round(w.get("ta", 0)), round(w.get("oa", 0)), round(w["z"]), round(w["usd"], 2), w["nop"]]
            for w in d["whs"]], first=True, yel=(6, 7))
-    for w in d["whs"]:
-        sheet(w["short"], ["Kategoriya", "Brend", "Tovar ID", "Tovar", "Matritsa uchun", "Filiallar (yetishmaydi)",
-                           "Kunlik savdo", zl, "Kerak", "Omborda", "Yo'lda", "Ochiq zakaz", "Zakaz, dona", "Narx, $",
-                           "Narx manbai", "Zakaz, $", "Izoh"],
-              [[i["cat"], i["brand"], i["id"], i["name"], round(i["m"]), i["nbr"], round(i["r"], 2), round(i["s"]),
+    head = ["Kategoriya", "Brend", "Tovar ID", "Tovar", "Matritsa uchun", "Filiallar (yetishmaydi)",
+            "Kunlik savdo", zl, "Kerak", "Omborda", "Yo'lda", "Ochiq zakaz", "Zakaz, dona", "Narx, $",
+            "Narx manbai", "Zakaz, $", "Izoh"]
+
+    def irow(i):
+        return [i["cat"], i["brand"], i["id"], i["name"], round(i["m"]), i["nbr"], round(i["r"], 2), round(i["s"]),
                 round(i["m"] + i["s"]), round(i["h"]), round(i.get("t", 0)), round(i.get("o", 0)), round(i["z"]),
                 round(i["p"], 2) if i["p"] is not None else None, SRC.get(i["src"], "yo'q"),
                 round(i["usd"], 2) if i["usd"] is not None else None,
                 f"ortiqcha {round(i['ox'])}: yo'lda + ochiq zakaz kerakdan ko'p" if i.get("ox") else None]
-               for i in w["items"]], yel=(11, 12))
+    # hamma omborlar bitta varaqda (tovar bo'yicha yonma-yon; filtr bilan ombor / kategoriya tanlanadi)
+    allr = sorted(([w["short"]] + irow(i) for w in d["whs"] for i in w["items"]),
+                  key=lambda r: (str(r[1]), str(r[2]), str(r[4]), str(r[0])))
+    sheet("Barcha zakaz", ["Ombor"] + head, allr, yel=(12, 13))
+    for w in d["whs"]:
+        sheet(w["short"], head, [irow(i) for i in w["items"]], yel=(11, 12))
     shp = d.get("ship") or {}
     sheet("Yo'lda", ["Ombor", "Artel hujjati", "Sana", "Kun yo'lda", "Kechikmoqda", "Baza", "Tovar ID", "Tovar",
                      "Kategoriya", "Yo'lda, dona", "Yo'lda, $"],
@@ -638,7 +644,7 @@ def order_xlsx(d: dict, ship: list) -> bytes:
                  f"Zakaz = matritsa uchun + {n} kunlik zahira − ombor qoldig'i − yo'lda − ochiq zakaz (manfiy bo'lsa — 0)",
                  "Yo'lda = ta'minotchi (Artel) jo'natgan, shu omborga hali kirim bo'lmagan dona (jo'natma − kirim, "
                  "birinchi jo'natilgan birinchi yopiladi). Ochiq zakaz = Artel'da «в работе» (hali jo'natilmagan). "
-                 "Batafsil — «Yo'lda» va «Ochiq zakaz» varaqlarida. Izoh «ortiqcha» — yo'lda + ochiq zakaz kerakdan ko'p.",
+                 "Batafsil — «Yo'lda» va «Ochiq zakaz» varaqlarida. «Barcha zakaz» — hamma omborlar bitta varaqda. Izoh «ortiqcha» — yo'lda + ochiq zakaz kerakdan ko'p.",
                  f"Artel jo'natmalari: {(d.get('ship') or {}).get('last') or '—'} gacha · kirim: "
                  f"{(d.get('ship') or {}).get('kirim_last') or '—'} gacha",
                  f"{n} kunlik zahira = kunlik savdo × {n}; kunlik savdo — oxirgi 30 kunlik va 7 kunlik o'rtachaning "
@@ -707,7 +713,7 @@ async def order_export(req: MxReq, request: Request, user: User = Depends(curren
     bot = Bot(config.BOT_TOKEN)
     try:
         await bot.send_document(user.id, BufferedInputFile(order_xlsx(d, ship), filename=order_fname(d.get("mode", "full"))),
-                                caption="🛒 Zakaz: har ombor alohida varaq + «Ombordan yuborish»")
+                                caption="🛒 Zakaz: «Barcha zakaz» (hamma omborlar bitta varaqda) + har ombor alohida varaq + «Yo'lda», «Ochiq zakaz», «Ombordan yuborish»")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
     finally:

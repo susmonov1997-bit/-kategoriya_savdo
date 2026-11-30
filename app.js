@@ -3349,7 +3349,7 @@ async function renderMxOrder(host, d) {
       ${mxBlock('zw', 'Omborlar', od.whs.length, `eng katta: ${esc(od.whs[0].short)} <b>${nf0.format(Math.round(od.whs[0].z))}</b> dona`,
         od.whs.map(whCard).join(''))}` : `<div class="card"><div class="empty">Zakaz uchun ma'lumot yo'q</div></div>`}
     ${od.whs.length ? `<button class="btn mxzx" id="mxZx">⬇ Zakaz Excel — botga yuborish</button>
-      <span class="hint" style="text-align:center">har ombor alohida varaq + «Kategoriya × brend» + «Ombordan yuborish»</span>` : ''}`;
+      <span class="hint" style="text-align:center">«Barcha zakaz» (hamma omborlar bitta varaqda) + har ombor alohida varaq + «Yo'lda», «Ochiq zakaz», «Kategoriya × brend», «Ombordan yuborish»</span>` : ''}`;
   mxWireView(host);
   host.querySelectorAll('#mxMode [data-mo]').forEach(b => b.onclick = () => {   // eslab qolinmaydi — ochilganda doim «Matritsa + zahira»
     const m = b.dataset.mo; if (MX.mode === m) return;
