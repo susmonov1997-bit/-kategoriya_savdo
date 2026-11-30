@@ -430,6 +430,11 @@ LEFT JOIN w USING (warehouse_id, product_id)
 JOIN products p ON p.product_id = mp.product_id JOIN categories c ON c.id = p.category_id""", *q.params)
     names = {r["id"]: r["name"] for r in await con.fetch("SELECT id, name FROM warehouses")}
     price = await unit_prices(con, sn, list({r["product_id"] for r in rows}))
+    # ta'minotchidan yo'lda va ochiq zakaz (023_shipments.sql, hozircha Artel) — zakazdan ayiriladi
+    from api_ship import ship_state
+    ss = await ship_state(con, list({r["product_id"] for r in rows}))
+    out["ship"] = {"last": ss["last"].isoformat() if ss["last"] else None,
+                   "kirim_last": ss["kirim_last"].isoformat() if ss["kirim_last"] else None, "tl": [], "ol": []}
     q2 = q.__class__(q.f, q.cats, q.attrs)
     nbr = {r["warehouse_id"]: r["n"] for r in await con.fetch(
         f"WITH {q2.ctes()} SELECT warehouse_id, count(*) n FROM bb WHERE warehouse_id IS NOT NULL GROUP BY 1", *q2.params)}
@@ -439,12 +444,31 @@ JOIN products p ON p.product_id = mp.product_id JOIN categories c ON c.id = p.ca
                                              "short": names.get(r["warehouse_id"], "?").replace(" омбори", ""),
                                              "branches": nbr.get(r["warehouse_id"], 0),
                                              "m": 0.0, "s": 0.0, "h": 0.0, "z": 0.0, "usd": 0.0, "nop": 0,
-                                             "zm": 0.0, "usdm": 0.0,
+                                             "zm": 0.0, "usdm": 0.0, "t": 0.0, "o": 0.0, "ta": 0.0, "oa": 0.0,
+                                             "tusd": 0.0, "ousd": 0.0,
                                              "pos": 0, "items": []})
         rate = max(r["q30"] / 30, r["q7"] / 7 if r["q7"] >= MIN_Q7 else 0.0)   # kunlik savdo
         sv = rate * days if mode == "full" else 0.0     # «faqat matritsa» — zahirasiz
-        z = max(0.0, round(r["m"] + sv - r["h"]))
-        zm = max(0.0, round(r["m"] - r["h"]))              # ma'lumot uchun: faqat matritsani to'ldirishga
+        key = (r["warehouse_id"], r["product_id"])
+        tq, oq = ss["t"].get(key, 0.0), ss["o"].get(key, 0.0)   # yo'lda, ochiq zakaz
+        need = r["m"] + sv                                   # kerak
+        z = max(0.0, round(need - r["h"] - tq - oq))
+        zm = max(0.0, round(r["m"] - r["h"] - tq - oq))      # ma'lumot uchun: faqat matritsani to'ldirishga
+        left = max(0.0, need - r["h"])
+        tu = min(tq, left)                                   # hisobga olingan qismi
+        ou = min(oq, max(0.0, left - tu))
+        ox = max(0.0, round(tq + oq - left))                 # ortiqcha: yo'lda + zakazda > kerak
+        pu = price.get(r["product_id"], (None, None))[0]
+        for x in ss["td"].get(key, []):              # Excel «Yo'lda» / «Ochiq zakaz» varaqlari uchun
+            out["ship"]["tl"].append([w["short"], *x, r["product_id"], r["name"], r["cname"]])
+        for x in ss["od"].get(key, []):
+            out["ship"]["ol"].append([w["short"], *x, r["product_id"], r["name"], r["cname"]])
+        w["t"] += tq
+        w["o"] += oq
+        w["ta"] += tu
+        w["oa"] += ou
+        w["tusd"] += sum(x[6] for x in ss["td"].get(key, []))     # Artel narxida (Ta'minot → Yo'lda bilan bir xil)
+        w["ousd"] += sum(x[5] for x in ss["od"].get(key, []))
         if zm > 0:
             pm = price.get(r["product_id"], (None, None))[0]
             w["zm"] = w.get("zm", 0.0) + zm
@@ -452,24 +476,28 @@ JOIN products p ON p.product_id = mp.product_id JOIN categories c ON c.id = p.ca
         w["m"] += r["m"]
         w["s"] += sv
         w["h"] += min(r["h"], r["m"] + sv)               # zakazni kamaytirgan qismi
-        if z > 0:
+        if z > 0 or ox > 0:
             pr, src = price.get(r["product_id"], (None, None))
-            w["z"] += z
-            w["pos"] += 1
-            if pr is None:
-                w["nop"] += 1
-            else:
-                w["usd"] += z * pr
+            if z > 0:
+                w["z"] += z
+                w["pos"] += 1
+                if pr is None:
+                    w["nop"] += 1
+                else:
+                    w["usd"] += z * pr
             w["items"].append({"id": r["product_id"], "name": r["name"], "brand": r["brand"], "cat": r["cname"],
                                "m": r["m"], "s": sv, "r": rate, "h": r["h"], "z": z, "nbr": r["nbr"],
+                               "t": tq, "o": oq, "ox": ox, "td": ss["td"].get(key, []), "od": ss["od"].get(key, []),
                                "p": pr, "src": src, "usd": z * pr if pr is not None else None})
     for w in W.values():
-        w["items"].sort(key=lambda i: (-i["z"], i["name"]))
+        w["items"].sort(key=lambda i: (-i["z"], -i["ox"], i["name"]))
     out["whs"] = sorted(W.values(), key=lambda w: -w["z"])
     # kategoriya → brend (har ombor bo'yicha dona ham)
     C: dict[str, dict] = {}
     for w in out["whs"]:
         for i in w["items"]:
+            if i["z"] <= 0:                  # faqat ortiqcha (zakaz yo'q) — kategoriya kesimiga kirmaydi
+                continue
             c = C.setdefault(i["cat"], {"name": i["cat"], "z": 0.0, "usd": 0.0, "pos": 0, "wh": {}, "brands": {}})
             b = c["brands"].setdefault(i["brand"] or "—", {"name": i["brand"] or "—", "z": 0.0, "usd": 0.0, "pos": 0, "wh": {},
                                                            "skus": {}})
@@ -483,10 +511,13 @@ JOIN products p ON p.product_id = mp.product_id JOIN categories c ON c.id = p.ca
             b["pos"] += 1
     for c in C.values():
         for b in c["brands"].values():
-            b["skus"] = sorted(b["skus"].values(), key=lambda k: -k["z"])
+            b["skus"] = sorted((k for k in b["skus"].values() if k["z"] > 0), key=lambda k: -k["z"])
         c["brands"] = sorted(c["brands"].values(), key=lambda b: -b["z"])
     out["cats"] = sorted(C.values(), key=lambda c: -c["z"])
-    out["total"] = {k: sum(w[k] for w in W.values()) for k in ("m", "s", "h", "z", "pos", "usd", "nop", "zm", "usdm")}
+    out["total"] = {k: sum(w[k] for w in W.values()) for k in ("m", "s", "h", "z", "pos", "usd", "nop", "zm", "usdm",
+                                                              "t", "o", "ta", "oa", "tusd", "ousd")}
+    out["total"]["tdocs"] = len({d[0] for v in ss["td"].values() for d in v})
+    out["total"]["odocs"] = len({d[0] for v in ss["od"].values() for d in v})
     return out
 
 
@@ -543,7 +574,10 @@ def order_xlsx(d: dict, ship: list) -> bytes:
 
     wb = Workbook()
 
-    def sheet(title, head, rows, first=False):
+    from openpyxl.styles import PatternFill
+    YEL = PatternFill("solid", fgColor="FFF2CC")
+
+    def sheet(title, head, rows, first=False, yel=()):
         ws = wb.active if first else wb.create_sheet(title[:31])
         ws.title = title[:31]
         ws.append(head)
@@ -552,6 +586,9 @@ def order_xlsx(d: dict, ship: list) -> bytes:
             c.font, c.fill = BOLD, HEAD_FILL
         for r in rows:
             ws.append(list(r))
+        for row in ws.iter_rows(min_row=2):          # yo'lda / ochiq zakaz ustunlari — sariq
+            for ci in yel:
+                row[ci - 1].fill = YEL
         ws.freeze_panes = "A2"
         if rows:
             ws.auto_filter.ref = ws.dimensions
@@ -561,17 +598,30 @@ def order_xlsx(d: dict, ship: list) -> bytes:
     n = d.get("days", ORDER_DAYS)
     zl = f"{n} kunlik zahira"
     SRC = {"w": "ombor (A sektor)", "b": "filial (kirim)"}
-    sheet("Jami", ["Ombor", "Pozitsiya", "Matritsa uchun", zl, "Omborda (hisobga olingan)", "Zakaz, dona",
-                   "Zakaz, $", "Narxi yo'q (poz)"],
-          [[w["name"], w["pos"], round(w["m"]), round(w["s"]), round(w["h"]), round(w["z"]), round(w["usd"], 2), w["nop"]]
-           for w in d["whs"]], first=True)
+    sheet("Jami", ["Ombor", "Pozitsiya", "Matritsa uchun", zl, "Omborda (hisobga olingan)", "Yo'lda", "Ochiq zakaz",
+                   "Yo'lda (hisobga olingan)", "Ochiq zakaz (hisobga olingan)", "Zakaz, dona", "Zakaz, $", "Narxi yo'q (poz)"],
+          [[w["name"], w["pos"], round(w["m"]), round(w["s"]), round(w["h"]), round(w.get("t", 0)), round(w.get("o", 0)),
+            round(w.get("ta", 0)), round(w.get("oa", 0)), round(w["z"]), round(w["usd"], 2), w["nop"]]
+           for w in d["whs"]], first=True, yel=(6, 7))
     for w in d["whs"]:
         sheet(w["short"], ["Kategoriya", "Brend", "Tovar ID", "Tovar", "Matritsa uchun", "Filiallar (yetishmaydi)",
-                           "Kunlik savdo", zl, "Omborda", "Zakaz, dona", "Narx, $", "Narx manbai", "Zakaz, $"],
+                           "Kunlik savdo", zl, "Kerak", "Omborda", "Yo'lda", "Ochiq zakaz", "Zakaz, dona", "Narx, $",
+                           "Narx manbai", "Zakaz, $", "Izoh"],
               [[i["cat"], i["brand"], i["id"], i["name"], round(i["m"]), i["nbr"], round(i["r"], 2), round(i["s"]),
-                round(i["h"]), round(i["z"]),
+                round(i["m"] + i["s"]), round(i["h"]), round(i.get("t", 0)), round(i.get("o", 0)), round(i["z"]),
                 round(i["p"], 2) if i["p"] is not None else None, SRC.get(i["src"], "yo'q"),
-                round(i["usd"], 2) if i["usd"] is not None else None] for i in w["items"]])
+                round(i["usd"], 2) if i["usd"] is not None else None,
+                f"ortiqcha {round(i['ox'])}: yo'lda + ochiq zakaz kerakdan ko'p" if i.get("ox") else None]
+               for i in w["items"]], yel=(11, 12))
+    shp = d.get("ship") or {}
+    sheet("Yo'lda", ["Ombor", "Artel hujjati", "Sana", "Kun yo'lda", "Kechikmoqda", "Baza", "Tovar ID", "Tovar",
+                     "Kategoriya", "Yo'lda, dona", "Yo'lda, $"],
+          [[x[0], x[1], x[2], x[3], "ha" if x[4] else None, x[5], x[8], x[9], x[10], round(x[6]), round(x[7], 2)]
+           for x in sorted(shp.get("tl", []), key=lambda x: (x[0], x[2], x[1]))])
+    sheet("Ochiq zakaz", ["Ombor", "Artel hujjati", "Sana", "Kun kutilmoqda", "Baza", "Tovar ID", "Tovar", "Kategoriya",
+                          "Dona", "$"],
+          [[x[0], x[1], x[2], x[3], x[4], x[7], x[8], x[9], round(x[5]), round(x[6], 2)]
+           for x in sorted(shp.get("ol", []), key=lambda x: (x[0], x[2], x[1]))])
     whn = [w["short"] for w in d["whs"]]
     cb = []
     for c in d.get("cats", []):
@@ -583,9 +633,14 @@ def order_xlsx(d: dict, ship: list) -> bytes:
     ws = wb.create_sheet("Izoh")
     s = d.get("sales") or ["", ""]
     mx_only = d.get("mode") == "mx"
-    for line in [("ZAKAZ TURI: FAQAT MATRITSA — zakaz = matritsa uchun − ombor qoldig'i (zahirasiz)" if mx_only else
+    for line in [("ZAKAZ TURI: FAQAT MATRITSA — zakaz = matritsa uchun − ombor qoldig'i − yo'lda − ochiq zakaz (zahirasiz)" if mx_only else
                   f"ZAKAZ TURI: MATRITSA + {n} KUNLIK ZAHIRA"),
-                 f"Zakaz = matritsa uchun + {n} kunlik zahira − ombor qoldig'i (manfiy bo'lsa — 0)",
+                 f"Zakaz = matritsa uchun + {n} kunlik zahira − ombor qoldig'i − yo'lda − ochiq zakaz (manfiy bo'lsa — 0)",
+                 "Yo'lda = ta'minotchi (Artel) jo'natgan, shu omborga hali kirim bo'lmagan dona (jo'natma − kirim, "
+                 "birinchi jo'natilgan birinchi yopiladi). Ochiq zakaz = Artel'da «в работе» (hali jo'natilmagan). "
+                 "Batafsil — «Yo'lda» va «Ochiq zakaz» varaqlarida. Izoh «ortiqcha» — yo'lda + ochiq zakaz kerakdan ko'p.",
+                 f"Artel jo'natmalari: {(d.get('ship') or {}).get('last') or '—'} gacha · kirim: "
+                 f"{(d.get('ship') or {}).get('kirim_last') or '—'} gacha",
                  f"{n} kunlik zahira = kunlik savdo × {n}; kunlik savdo — oxirgi 30 kunlik va 7 kunlik o'rtachaning "
                  f"kattasi (7 kunda kamida {MIN_Q7} dona sotilgan bo'lsa)",
                  "Matritsa uchun = shu ombor filiallarida Turishi − filial qoldig'i (yetishmagan qismi)",
@@ -634,7 +689,8 @@ async def _ship(req: MxReq, request, user: User) -> list:
 async def order(req: MxReq, request: Request, user: User = Depends(current_user)):
     d = await _order_full(req, request, user)
     # Mini App'ga har ombordan eng katta 100 tasi (keshdagi to'liq natija o'zgartirilmaydi — nusxa)
-    return {**d, "whs": [{**w, "items": w["items"][:100], "more": max(0, len(w["items"]) - 100)} for w in d["whs"]]}
+    return {**d, "ship": {k: v for k, v in (d.get("ship") or {}).items() if k not in ("tl", "ol")},
+            "whs": [{**w, "items": w["items"][:100], "more": max(0, len(w["items"]) - 100)} for w in d["whs"]]}
 
 
 @router.post("/order_export")

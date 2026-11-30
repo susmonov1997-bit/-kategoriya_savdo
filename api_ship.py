@@ -60,6 +60,83 @@ async def _unbound(con, f: Filters) -> dict:
     return {"n": r["n"], "usd": r["usd"]}
 
 
+async def fifo(con, wh_ships) -> tuple[list, dict]:
+    """Jo'natmalar (sana bo'yicha) ← shu omborga shu ta'minotchi guruhidan kelgan kirim, birinchi kelgan birinchi yopiladi.
+    Qaytaradi: [(jo'natma qatori, keldi, yo'lda)], {ombor: odatdagi muddat (mediana kun) | None}."""
+    sups = sorted({r["supplier"] for r in wh_ships})
+    # shu ta'minotchi guruhining barcha ta'minotchilari kirimi (КБТ / МБТ — bitta guruh)
+    names = [r[0] for r in await con.fetch(
+        """SELECT s2.name FROM suppliers s1 JOIN suppliers s2 ON s2.group_id = s1.group_id
+           WHERE s1.name = ANY($1::text[])""", sups)] or sups
+    d0 = min(r["doc_date"] for r in wh_ships)
+    recs = await con.fetch(
+        """SELECT warehouse_id, product_id, rec_date, sum(qty)::float8 qty FROM wh_receipts
+           WHERE supplier = ANY($1::text[]) AND rec_date >= $2 AND product_id = ANY($3::bigint[])
+           GROUP BY 1, 2, 3 ORDER BY 3""", names, d0, list({r["product_id"] for r in wh_ships}))
+    R = defaultdict(list)
+    for r in recs:
+        R[(r["warehouse_id"], r["product_id"])].append([r["rec_date"], r["qty"]])
+    S = defaultdict(list)
+    for r in sorted(wh_ships, key=lambda r: (r["doc_date"], r["doc_no"])):
+        S[(r["warehouse_id"], r["product_id"])].append(r)
+    lead_days = defaultdict(list)
+    rem = []
+    for k, lst in S.items():
+        rl = R.get(k, [])
+        for s in lst:
+            need, got, done_at = s["qty"], 0.0, None
+            for x in rl:
+                if need <= 1e-9:
+                    break
+                if x[0] < s["doc_date"] or x[1] <= 0:
+                    continue
+                t = min(need, x[1])
+                x[1] -= t
+                need -= t
+                got += t
+                done_at = x[0]
+            if need <= 1e-9 and done_at:
+                lead_days[k[0]].append((done_at - s["doc_date"]).days)
+            rem.append((s, got, max(need, 0.0)))
+    lead = {w: (round(statistics.median(v), 1) if len(v) >= 3 else None) for w, v in lead_days.items()}
+    return rem, lead
+
+
+async def ship_state(con, pids: list) -> dict:
+    """Matritsa → Zakaz uchun: ombor × tovar bo'yicha yo'lda va ochiq zakaz (+ hujjatlari).
+    t/o: {(ombor, tovar): dona}; td/od: {(ombor, tovar): [[hujjat, sana, kun, kechikmoqda|baza, dona, $]]}."""
+    out = {"t": {}, "o": {}, "td": defaultdict(list), "od": defaultdict(list),
+           "last": await con.fetchval("SELECT max(doc_date) FROM sup_ship"),
+           "kirim_last": await con.fetchval("SELECT max(rec_date) FROM wh_receipts")}
+    if not pids or out["last"] is None:
+        return out
+    today = _today()
+    rows = await con.fetch(
+        """SELECT doc_no, doc_date, warehouse_id, base, product_id, supplier, status,
+                  sum(qty)::float8 qty, coalesce(sum(value_usd), 0)::float8 usd
+           FROM sup_ship WHERE warehouse_id IS NOT NULL AND product_id = ANY($1::bigint[]) AND doc_date > $2::date - $3::int
+           GROUP BY 1, 2, 3, 4, 5, 6, 7""", list(pids), today, WINDOW)
+    ships = [r for r in rows if r["status"] != "work"]
+    if ships:
+        rem, lead = await fifo(con, ships)
+        for s, got, need in rem:
+            if need <= 1e-9:
+                continue
+            k = (s["warehouse_id"], s["product_id"])
+            age = (today - s["doc_date"]).days
+            late = age > (lead.get(s["warehouse_id"]) or DEFAULT_LEAD) + LATE_EXTRA
+            out["t"][k] = out["t"].get(k, 0.0) + need
+            out["td"][k].append([s["doc_no"], s["doc_date"].isoformat(), age, late, s["base"], need,
+                                 need * (s["usd"] / s["qty"] if s["qty"] else 0)])
+    for r in rows:
+        if r["status"] == "work":
+            k = (r["warehouse_id"], r["product_id"])
+            out["o"][k] = out["o"].get(k, 0.0) + r["qty"]
+            out["od"][k].append([r["doc_no"], r["doc_date"].isoformat(), (today - r["doc_date"]).days, r["base"],
+                                 r["qty"], r["usd"]])
+    return out
+
+
 async def _orders(con, f: Filters, user: User) -> dict:
     q, w_, cond, locf = await _base(con, f, user)
     T, Wn = q.p(_today()), q.p(WINDOW)
@@ -106,42 +183,7 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY s.doc_date, s.doc_no""", *q.params)
            "docs": [], "lead": {}, "direct": []}
     wh_ships = [r for r in ships if r["warehouse_id"] is not None]
     if wh_ships:
-        sups = sorted({r["supplier"] for r in wh_ships})
-        # shu ta'minotchi guruhining barcha ta'minotchilari kirimi (КБТ / МБТ — bitta guruh)
-        names = [r[0] for r in await con.fetch(
-            """SELECT s2.name FROM suppliers s1 JOIN suppliers s2 ON s2.group_id = s1.group_id
-               WHERE s1.name = ANY($1::text[])""", sups)] or sups
-        d0 = min(r["doc_date"] for r in wh_ships)
-        recs = await con.fetch(
-            """SELECT warehouse_id, product_id, rec_date, sum(qty)::float8 qty FROM wh_receipts
-               WHERE supplier = ANY($1::text[]) AND rec_date >= $2 AND product_id = ANY($3::bigint[])
-               GROUP BY 1, 2, 3 ORDER BY 3""", names, d0, list({r["product_id"] for r in wh_ships}))
-        R = defaultdict(list)
-        for r in recs:
-            R[(r["warehouse_id"], r["product_id"])].append([r["rec_date"], r["qty"]])
-        S = defaultdict(list)
-        for r in wh_ships:
-            S[(r["warehouse_id"], r["product_id"])].append(r)
-        lead_days = defaultdict(list)
-        rem = []                     # (ship row, received, remaining)
-        for k, lst in S.items():
-            rl = R.get(k, [])
-            for s in lst:            # sana bo'yicha
-                need, got, done_at = s["qty"], 0.0, None
-                for x in rl:
-                    if need <= 1e-9:
-                        break
-                    if x[0] < s["doc_date"] or x[1] <= 0:
-                        continue
-                    t = min(need, x[1])
-                    x[1] -= t
-                    need -= t
-                    got += t
-                    done_at = x[0]
-                if need <= 1e-9 and done_at:
-                    lead_days[k[0]].append((done_at - s["doc_date"]).days)
-                rem.append((s, got, max(need, 0.0)))
-        lead = {w: (round(statistics.median(v), 1) if len(v) >= 3 else None) for w, v in lead_days.items()}
+        rem, lead = await fifo(con, wh_ships)
         out["lead"] = {str(w): v for w, v in lead.items()}
         docs = defaultdict(lambda: {"items": [], "qty": 0.0, "got": 0.0, "rem": 0.0, "usd": 0.0, "rem_usd": 0.0})
         for s, got, need in rem:

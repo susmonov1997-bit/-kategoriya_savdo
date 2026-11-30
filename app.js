@@ -2854,7 +2854,7 @@ document.querySelectorAll('#qSeg button').forEach(b => b.onclick = () => {
 // ============================================================ MATRITSA
 // Google Sheet «Матрица КБТ» (har kuni 06:00) × filial qoldig'i: bajarilish, yo'q/kam, vitrina, omborda bor.
 const MX_DAYS = (() => { try { const v = +localStorage.getItem('mx_days'); return [7, 10, 14, 21, 30].includes(v) ? v : 14; } catch (e) { return 14; } })();
-const MX = {data: null, od: null, ou: null, tc: new Set(), tb: new Set(), tw: new Set(), tr: new Set(), days: MX_DAYS, mode: 'full', blk: new Set(), grp: 'reg', ropen: new Set(), zc: new Set(), zb: new Set(), wOpen: new Set(), g: 'f', view: 'mx', cat: null, over: false, G: {}, reg: null, br: null, bd: null, seq: 0, lim: 40, open: {}, exLim: 15, y: 0};
+const MX = {data: null, od: null, ou: null, tc: new Set(), tb: new Set(), tw: new Set(), tr: new Set(), days: MX_DAYS, mode: 'full', blk: new Set(), grp: 'reg', ropen: new Set(), zc: new Set(), zb: new Set(), wOpen: new Set(), zi: new Set(), g: 'f', view: 'mx', cat: null, over: false, G: {}, reg: null, br: null, bd: null, seq: 0, lim: 40, open: {}, exLim: 15, y: 0};
 const mxCol = p => (p == null ? 'var(--so)' : p < 70 ? 'var(--bad)' : p < 85 ? 'var(--warn)' : 'var(--good)');
 const mxPp = d => (d == null || !isFinite(d) ? '' : `<span class="pp ${sgn(d)}">${sgn(d) === 'up' ? '▲' : sgn(d) === 'dn' ? '▼' : '•'}${nf1.format(Math.abs(d))}</span>`);
 const mxDt = s => { if (!s) return ''; const d = new Date(s); return d.toLocaleString('ru-RU', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tashkent'}).replace(',', ''); };
@@ -3127,14 +3127,24 @@ async function renderMxOrder(host, d) {
     catch (e) { if (seq === MX.seq) { host.innerHTML = `${mxViewSeg()}<div class="errbox">${esc(e.message)}</div>`; mxWireView(host); } return; }
   }
   const od = MX.od, T = od.total || {m: 0, s: 0, h: 0, z: 0, pos: 0};
+  const shTxt = (T.ta ? ` − <b>yo'lda ${nf0.format(Math.round(T.ta))}</b>` : '') + (T.oa ? ` − <b>ochiq zakaz ${nf0.format(Math.round(T.oa))}</b>` : '');
+  const shCards = (T.t || T.o) ? `<div class="tmkp mxkk">
+      <button class="c" data-gosh="y"><span>🚚 Yo'lda (jo'natilgan, kelmagan)</span><b>${nf0.format(Math.round(T.t))} dona</b><span>${T.tusd ? '≈ ' + usd(T.tusd) + ' · ' : ''}${T.tdocs || 0} jo'natma</span><span class="go">ko'rish ›</span></button>
+      <button class="c" data-gosh="z"><span>📝 Ochiq zakaz (Artel «в работе»)</span><b>${nf0.format(Math.round(T.o))} dona</b><span>${T.ousd ? '≈ ' + usd(T.ousd) + ' · ' : ''}${T.odocs || 0} hujjat</span><span class="go">ko'rish ›</span></button></div>` : '';
   const sd = od.sales ? `${dm(od.sales[0])}–${dm(od.sales[1])}` : '';
+  const n0 = v => nf0.format(Math.round(v || 0));
+  const docRows = i => (i.td || []).map(x => `<div class="mxzd"><span>🚚 № ${x[0]} · ${dm(x[1])}${x[4] ? ' · ' + esc(x[4]) : ''}<small>${x[2]} kun yo'lda${x[3] ? ' · ⚠ kechikmoqda' : ''}</small></span><span class="num t">${n0(x[5])}</span></div>`).join('')
+    + (i.od || []).map(x => `<div class="mxzd"><span>📝 № ${x[0]} · ${dm(x[1])}${x[3] ? ' · ' + esc(x[3]) : ''}<small>${x[2]} kundan beri zakazda (jo'natilmagan)</small></span><span class="num o">${n0(x[4])}</span></div>`).join('')
+    || `<div class="mxzd"><span class="hint">Yo'lda ham, zakazda ham yo'q</span></div>`;
   const whCard = w => {
     const open = MX.wOpen.has(w.id);
     return `<div class="mxwhb"><button class="mxwh" data-w="${w.id}"><span><b>${open ? '▾' : '▸'} ${esc(w.short)}</b>
-        <span class="hint">${nf0.format(w.pos)} poz · ${w.branches} filial</span></span><span class="qq"><span class="q num">${nf0.format(Math.round(w.z))} dona</span>${w.usd ? `<span class="hint num">≈ ${usd(w.usd)}</span>` : ''}</span></button>
-      ${open ? `<div class="mxzt head"><span>SKU</span><span>matritsa</span><span>zahira</span><span>omborda</span><span>zakaz</span></div>
-        ${w.items.map(i => `<div class="mxzt"><span class="n">${esc(i.name)}<small>${esc(i.cat)}${i.nbr ? ` · ${i.nbr} filialga` : ''}</small></span>
-          <span class="num">${nf0.format(Math.round(i.m))}</span><span class="num">${nf0.format(Math.round(i.s))}</span><span class="num mu">${nf0.format(Math.round(i.h))}</span><span class="num z">${nf0.format(Math.round(i.z))}${i.usd != null ? `<small>${nf0.format(Math.round(i.usd))} $</small>` : ''}</span></div>`).join('')
+        <span class="hint">${nf0.format(w.pos)} poz · ${w.branches} filial${w.t ? ` · yo'lda ${n0(w.t)}` : ''}${w.o ? ` · zakazda ${n0(w.o)}` : ''}</span></span><span class="qq"><span class="q num">${nf0.format(Math.round(w.z))} dona</span>${w.usd ? `<span class="hint num">≈ ${usd(w.usd)}</span>` : ''}</span></button>
+      ${open ? `<div class="mxzt6 head"><span>SKU</span><span>kerak<br>m+zahira</span><span>omborda</span><span>🚚 yo'lda</span><span>📝 zakazda</span><span>zakaz</span></div>
+        ${w.items.map(i => { const k = w.id + ':' + i.id, io = MX.zi.has(k);
+          return `<button class="mxzt6 row" data-zi="${k}"><span class="n">${esc(i.name)}<small>${esc(i.cat)}${i.nbr ? ` · ${i.nbr} filialga` : ''}</small>${i.ox ? `<span class="mxox">⚠ ortiqcha ${n0(i.ox)}</span>` : ''}</span>
+          <span class="num">${n0(i.m + i.s)}<small>${n0(i.m)} + ${n0(i.s)}</small></span><span class="num mu">${n0(i.h)}</span><span class="num t">${n0(i.t)}</span><span class="num o">${n0(i.o)}</span><span class="num z">${n0(i.z)}${i.usd ? `<small>${n0(i.usd)} $</small>` : ''}</span></button>
+          ${io ? `<div class="mxzds">${docRows(i)}</div>` : ''}`; }).join('')
           || `<div class="empty">Zakaz kerak emas</div>`}
         ${w.more ? `<span class="hint mxmore">Yana ${nf0.format(w.more)} ta pozitsiya — Excel'da</span>` : ''}` : ''}</div>`;
   };
@@ -3152,18 +3162,19 @@ async function renderMxOrder(host, d) {
         }).join('')}</div>` : ''}`;
   };
   host.innerHTML = `${mxViewSeg()}
-    <div class="hint">qoldiq: filial ${dm(od.snap.b)} · ombor ${dm(od.snap.w)} · savdo ${sd}</div>
+    <div class="hint">qoldiq: filial ${dm(od.snap.b)} · ombor ${dm(od.snap.w)} · savdo ${sd}${od.ship && od.ship.last ? ` · Artel jo'natmalari ${dm(od.ship.last)} gacha` : ''}${od.ship && od.ship.kirim_last ? ` · kirim ${dm(od.ship.kirim_last)} gacha` : ''}</div>
     ${od.snap.w ? '' : `<div class="mxwarn">Ombor qoldig'i yuklanmagan — zakaz omborni hisobga olmaydi.</div>`}
     <div class="tot mxtot"><span class="l">Ta'minotchiga zakaz${MX.mode === 'mx' ? ' · <b>faqat matritsa</b>' : ''} · ${od.whs.length} ombor</span>
       <div class="r1"><span class="v num">${nf0.format(Math.round(T.z))} dona</span>${T.usd ? `<span class="num usdv">≈ ${usd(T.usd)}</span>` : ''}</div>
       <span class="l num">${nf0.format(T.pos)} pozitsiya</span>
-      ${MX.mode === 'mx' ? `<span class="l num">matritsa uchun ${nf0.format(Math.round(T.m))} − omborda bor ${nf0.format(Math.round(T.h))} · zahirasiz</span></div>`
-        : `<span class="l num">matritsa uchun ${nf0.format(Math.round(T.m))} + ${od.days} kunlik zahira ${nf0.format(Math.round(T.s))} − omborda bor ${nf0.format(Math.round(T.h))}</span>
+      ${MX.mode === 'mx' ? `<span class="l num">matritsa uchun ${nf0.format(Math.round(T.m))} − omborda bor ${nf0.format(Math.round(T.h))}${shTxt} · zahirasiz</span></div>`
+        : `<span class="l num">matritsa uchun ${nf0.format(Math.round(T.m))} + ${od.days} kunlik zahira ${nf0.format(Math.round(T.s))} − omborda bor ${nf0.format(Math.round(T.h))}${shTxt}</span>
       <span class="mxonly num">shundan faqat matritsa uchun: <b>${nf0.format(Math.round(T.zm || 0))} dona</b>${T.usdm ? ` · ≈ ${usd(T.usdm)}` : ''}</span></div>`}
+    ${shCards}
     <div class="mxdays"><span>Zakaz</span><span class="seg mini" id="mxMode"><button data-mo="full" aria-pressed="${MX.mode === 'full'}">Matritsa + zahira</button><button data-mo="mx" aria-pressed="${MX.mode === 'mx'}">Faqat matritsa</button></span></div>
     <div class="mxdays" ${MX.mode === 'mx' ? 'hidden' : ''}><span>Zahira</span><span class="seg mini" id="mxDays">${[7, 10, 14, 21, 30].map(n => `<button data-d="${n}" aria-pressed="${MX.days === n}">${n}</button>`).join('')}</span><span>kun</span></div>
-    <div class="hint">${MX.mode === 'mx' ? "Faqat matritsa: zakaz = filiallarda yetishmagan «Turishi» − ombor qoldig'i (zahirasiz). Ilova qayta ochilganda «Matritsa + zahira»ga qaytadi."
-      : `Zakaz = filiallarda yetishmagan «Turishi» + ${od.days} kunlik zahira − ombor qoldig'i. Zahira = kunlik savdo × ${od.days}; kunlik savdo — shu ombor filiallarining 30 va 7 kunlik o'rtachasidan kattasi.`} Manfiy bo'lsa — zakaz yo'q. Faqat matritsa SKU'lari. $ — ombordagi A sektor narxi (bo'lmasa — filial kirim narxi), so'mdagisi bot kursi bilan.${T.nop ? ` Narxi topilmagan: ${nf0.format(T.nop)} poz.` : ''}</div>
+    <div class="hint">${MX.mode === 'mx' ? "Faqat matritsa: zakaz = filiallarda yetishmagan «Turishi» − ombor qoldig'i − yo'lda − ochiq zakaz (zahirasiz). Ilova qayta ochilganda «Matritsa + zahira»ga qaytadi."
+      : `Zakaz = filiallarda yetishmagan «Turishi» + ${od.days} kunlik zahira − ombor qoldig'i − <b>yo'lda</b> − <b>ochiq zakaz</b>. Yo'lda — ta'minotchi (Artel) jo'natgan, shu omborga hali kirim bo'lmagan; ochiq zakaz — Artel'da «в работе». Qatorni bossangiz — qaysi jo'natma / hujjatda. ⚠ ortiqcha — yo'lda + zakazda kerakdan ko'p. Zahira = kunlik savdo × ${od.days}; kunlik savdo — shu ombor filiallarining 30 va 7 kunlik o'rtachasidan kattasi.`} Manfiy bo'lsa — zakaz yo'q. Faqat matritsa SKU'lari. $ — ombordagi A sektor narxi (bo'lmasa — filial kirim narxi), so'mdagisi bot kursi bilan.${T.nop ? ` Narxi topilmagan: ${nf0.format(T.nop)} poz.` : ''}</div>
     ${od.whs.length ? `${(od.cats || []).length ? mxBlock('zc', 'Kategoriyalar', od.cats.length,
         `eng katta: ${esc(od.cats[0].name)} <b>${nf0.format(Math.round(od.cats[0].z))}</b> dona`, od.cats.map(catZ).join('')) : ''}
       ${mxBlock('zw', 'Omborlar', od.whs.length, `eng katta: ${esc(od.whs[0].short)} <b>${nf0.format(Math.round(od.whs[0].z))}</b> dona`,
@@ -3181,6 +3192,8 @@ async function renderMxOrder(host, d) {
     renderMxOrder(host, d);
   });
   host.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { const k = +b.dataset.w; MX.wOpen.has(k) ? MX.wOpen.delete(k) : MX.wOpen.add(k); renderMxOrder(host, d); });
+  host.querySelectorAll('[data-zi]').forEach(b => b.onclick = () => { const k = b.dataset.zi; MX.zi.has(k) ? MX.zi.delete(k) : MX.zi.add(k); renderMxOrder(host, d); });
+  host.querySelectorAll('[data-gosh]').forEach(b => b.onclick = () => { TM.sec = b.dataset.gosh; const st0 = STALE.Taminot; setTab('Taminot'); if (!st0) renderTm(); window.scrollTo(0, 0); });
   host.querySelectorAll('[data-zb]').forEach(b => b.onclick = () => { const k = b.dataset.zb; MX.zb.has(k) ? MX.zb.delete(k) : MX.zb.add(k); renderMxOrder(host, d); });
   host.querySelectorAll('[data-zc]').forEach(b => b.onclick = () => { const k = b.dataset.zc; MX.zc.has(k) ? MX.zc.delete(k) : MX.zc.add(k); renderMxOrder(host, d); });
   host.querySelectorAll('[data-blk]').forEach(b => b.onclick = () => { const k = b.dataset.blk; MX.blk.has(k) ? MX.blk.delete(k) : MX.blk.add(k); renderMxOrder(host, d); });
