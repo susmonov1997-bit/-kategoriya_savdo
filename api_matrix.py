@@ -21,6 +21,7 @@ from typing import Literal
 import re
 from datetime import timedelta
 
+from pydantic import Field
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api_auth import User, current_user
@@ -43,7 +44,7 @@ def _M():
 
 
 class MxReq(Filters):
-    days: Literal[7, 10, 14, 21, 30] = 14          # zakaz: necha kunlik savdo zahirasi
+    days: int = Field(14, ge=1, le=120)            # zakaz: necha kunlik savdo zahirasi (7/10/14/21/30 yoki ixtiyoriy)
     mode: Literal["full", "mx"] = "full"          # zakaz turi: matritsa + zahira | faqat matritsa
     branch_id: int | None = None
     hd: Literal[14, 30, 90] = 30                  # kunlik chartlar: necha kun

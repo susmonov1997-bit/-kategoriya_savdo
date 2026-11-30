@@ -757,3 +757,4 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .edd button{flex:none;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:600 11.5px var(--font);padding:4px 9px}
 .pkin.edm{border-color:var(--accent)}
 .bdarrow b{display:inline}
+.mxdc{display:flex;gap:8px;align-items:center;padding:10px 12px;font-size:13px}.mxdc .pkin{width:90px}.mxdc .pkin.bad{border-color:var(--bad)}

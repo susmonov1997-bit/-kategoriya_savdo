@@ -3022,7 +3022,8 @@ document.querySelectorAll('#qSeg button').forEach(b => b.onclick = () => {
 
 // ============================================================ MATRITSA
 // Google Sheet «Матрица КБТ» (har kuni 06:00) × filial qoldig'i: bajarilish, yo'q/kam, vitrina, omborda bor.
-const MX_DAYS = (() => { try { const v = +localStorage.getItem('mx_days'); return [7, 10, 14, 21, 30].includes(v) ? v : 14; } catch (e) { return 14; } })();
+const MX_DAYS = (() => { try { const v = +localStorage.getItem('mx_days'); return Number.isInteger(v) && v >= 1 && v <= 120 ? v : 14; } catch (e) { return 14; } })();
+const MX_PRESET = [7, 10, 14, 21, 30];
 const MX = {data: null, od: null, ou: null, tc: new Set(), tb: new Set(), tw: new Set(), tr: new Set(), days: MX_DAYS, mode: 'full', blk: new Set(), grp: 'reg', ropen: new Set(), zc: new Set(), zb: new Set(), wOpen: new Set(), zi: new Set(), g: 'f', view: 'mx', cat: null, over: false, G: {}, reg: null, br: null, bd: null, seq: 0, lim: 40, open: {}, exLim: 15, y: 0};
 const mxCol = p => (p == null ? 'var(--so)' : p < 70 ? 'var(--bad)' : p < 85 ? 'var(--warn)' : 'var(--good)');
 const mxPp = d => (d == null || !isFinite(d) ? '' : `<span class="pp ${sgn(d)}">${sgn(d) === 'up' ? '▲' : sgn(d) === 'dn' ? '▼' : '•'}${nf1.format(Math.abs(d))}</span>`);
@@ -3341,7 +3342,8 @@ async function renderMxOrder(host, d) {
       <span class="mxonly num">shundan faqat matritsa uchun: <b>${nf0.format(Math.round(T.zm || 0))} dona</b>${T.usdm ? ` · ≈ ${usd(T.usdm)}` : ''}</span></div>`}
     ${shCards}
     <div class="mxdays"><span>Zakaz</span><span class="seg mini" id="mxMode"><button data-mo="full" aria-pressed="${MX.mode === 'full'}">Matritsa + zahira</button><button data-mo="mx" aria-pressed="${MX.mode === 'mx'}">Faqat matritsa</button></span></div>
-    <div class="mxdays" ${MX.mode === 'mx' ? 'hidden' : ''}><span>Zahira</span><span class="seg mini" id="mxDays">${[7, 10, 14, 21, 30].map(n => `<button data-d="${n}" aria-pressed="${MX.days === n}">${n}</button>`).join('')}</span><span>kun</span></div>
+    <div class="mxdays" ${MX.mode === 'mx' ? 'hidden' : ''}><span>Zahira</span><span class="seg mini" id="mxDays">${MX_PRESET.map(n => `<button data-d="${n}" aria-pressed="${MX.days === n}">${n}</button>`).join('')}<button id="mxDc" aria-pressed="${!MX_PRESET.includes(MX.days)}">${MX_PRESET.includes(MX.days) ? '✎ boshqa' : MX.days + ' ✎'}</button></span><span>kun</span></div>
+    ${MX.dOpen && MX.mode !== 'mx' ? `<div class="card mxdc"><span>Zahira, kun</span><input class="pkin" id="mxDi" inputmode="numeric" value="${MX_PRESET.includes(MX.days) ? '' : MX.days}" placeholder="45"><button class="pkgo" id="mxDok">OK</button><span class="hint">1–120</span></div>` : ''}
     <div class="hint">${MX.mode === 'mx' ? "Faqat matritsa: zakaz = filiallarda yetishmagan «Turishi» − ombor qoldig'i − yo'lda − ochiq zakaz (zahirasiz). Ilova qayta ochilganda «Matritsa + zahira»ga qaytadi."
       : `Zakaz = filiallarda yetishmagan «Turishi» + ${od.days} kunlik zahira − ombor qoldig'i − <b>yo'lda</b> − <b>ochiq zakaz</b>. Yo'lda — ta'minotchi (Artel) jo'natgan, shu omborga hali kirim bo'lmagan; ochiq zakaz — Artel'da «в работе». Qatorni bossangiz — qaysi jo'natma / hujjatda. ⚠ ortiqcha — yo'lda + zakazda kerakdan ko'p. Zahira = kunlik savdo × ${od.days}; kunlik savdo — shu ombor filiallarining 30 va 7 kunlik o'rtachasidan kattasi.`} Manfiy bo'lsa — zakaz yo'q. Faqat matritsa SKU'lari. $ — ombordagi A sektor narxi (bo'lmasa — filial kirim narxi), so'mdagisi bot kursi bilan.${T.nop ? ` Narxi topilmagan: ${nf0.format(T.nop)} poz.` : ''}</div>
     ${od.whs.length ? `${(od.cats || []).length ? mxBlock('zc', 'Kategoriyalar', od.cats.length,
@@ -3355,11 +3357,13 @@ async function renderMxOrder(host, d) {
     const m = b.dataset.mo; if (MX.mode === m) return;
     MX.mode = m; MX.od = null; renderMxOrder(host, d);
   });
-  host.querySelectorAll('#mxDays [data-d]').forEach(b => b.onclick = () => {
-    const n = +b.dataset.d; if (MX.days === n) return;
+  const setDays = n => { MX.dOpen = false; if (MX.days === n) return renderMxOrder(host, d);
     MX.days = n; MX.od = null; try { localStorage.setItem('mx_days', String(n)); } catch (e) {}
-    renderMxOrder(host, d);
-  });
+    renderMxOrder(host, d); };
+  host.querySelectorAll('#mxDays [data-d]').forEach(b => b.onclick = () => setDays(+b.dataset.d));
+  const dc = $('mxDc'); if (dc) dc.onclick = () => { MX.dOpen = !MX.dOpen; renderMxOrder(host, d); if (MX.dOpen) { const i = $('mxDi'); if (i) i.focus(); } };
+  const di = $('mxDi'), ok = () => { const n = Math.round(+String(di.value).replace(',', '.')); if (!(n >= 1 && n <= 120)) { di.classList.add('bad'); di.focus(); return; } setDays(n); };
+  if (di) { $('mxDok').onclick = ok; di.onkeydown = e => { if (e.key === 'Enter') ok(); }; }
   host.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { const k = +b.dataset.w; MX.wOpen.has(k) ? MX.wOpen.delete(k) : MX.wOpen.add(k); renderMxOrder(host, d); });
   host.querySelectorAll('[data-zi]').forEach(b => b.onclick = () => { const k = b.dataset.zi; MX.zi.has(k) ? MX.zi.delete(k) : MX.zi.add(k); renderMxOrder(host, d); });
   host.querySelectorAll('[data-gosh]').forEach(b => b.onclick = () => { TM.sec = b.dataset.gosh; const st0 = STALE.Taminot; setTab('Taminot'); if (!st0) renderTm(); window.scrollTo(0, 0); });
