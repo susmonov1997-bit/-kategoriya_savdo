@@ -1704,8 +1704,9 @@ const PK = {sec: 'u', kind: 'id', kir: null, bind: null, grp: null, last: null, 
 function upSec(k) {
   PK.sec = k;
   $('upSeg').querySelectorAll('[data-u]').forEach(b => b.setAttribute('aria-pressed', b.dataset.u === k));
-  $('upU').hidden = k !== 'u'; $('upK').hidden = k !== 'k'; $('upT').hidden = k !== 't';
+  $('upU').hidden = k !== 'u'; $('upK').hidden = k !== 'k'; $('upT').hidden = k !== 't'; $('upE').hidden = k !== 'e';
   if (k === 't') loadHistory();
+  if (k === 'e') edRender();
   if (k === 'k') { if (PK.form) pkRenderForm(); else pkRenderList(); }
   window.scrollTo(0, 0);
 }
@@ -1769,21 +1770,28 @@ function pkRenderIds() {
 function pkSubSeg() {
   const n1 = PK.list ? PK.list.items.length : 0, ki = PK.kir ? PK.kir.items : [];
   const n2 = ki.filter(x => x.src !== 'a').length, n3 = ki.filter(x => x.src === 'a').length;
-  if (!n2 && !n3 && PK.kind === 'id') return '';
+  if (!n2 && !n3 && PK.kind === 'id' && !META.can_upload) return '';
   const b = (k, l, n) => `<button data-pkk="${k}" aria-pressed="${(PK.kind || 'id') === k}">${l} · ${n}</button>`;
-  return `<div class="seg mini pksub">${b('id', "Tovar ID'lar", n1)}${n2 || PK.kind === 'kir' ? b('kir', 'Kirim nomi', n2) : ''}${n3 || PK.kind === 'art' ? b('art', 'Artel kodi', n3) : ''}</div>`;
+  return `<div class="seg mini pksub">${b('id', "Tovar ID'lar", n1)}${b('kir', 'Kirim nomi', n2)}${b('art', 'Artel kodi', n3)}</div>`;
+}
+function pkBdSeg() {
+  const ki = PK.kir ? PK.kir.items.filter(x => (x.src === 'a') === (PK.kind === 'art')).length : 0;
+  return `<div class="seg mini pksub" id="pkBd"><button data-bd="0" aria-pressed="${!PK.bd}">Bog'lanmagan · ${ki}</button><button data-bd="1" aria-pressed="${!!PK.bd}">Bog'langan${PK.bl && PK.bl.kind === PK.kind ? ' · ' + nf0.format(PK.bl.total) : ''}</button></div>`;
 }
 function pkRenderList() {
   const host = $('pkBody');
   if (PK.bind) return pkRenderBind();
-  if (PK.kind === 'kir' || PK.kind === 'art') pkRenderKir(); else pkRenderIds();
+  if (PK.kind === 'kir' || PK.kind === 'art') { pkRenderKir(); host.insertAdjacentHTML('afterbegin', pkBdSeg()); }
+  else pkRenderIds();
+  host.querySelectorAll('[data-bd]').forEach(b => b.onclick = () => { const v = b.dataset.bd === '1'; if (!!PK.bd === v) return; PK.bd = v; PK.res = null; pkRenderList(); });
   host.insertAdjacentHTML('afterbegin', pkSubSeg());
-  host.querySelectorAll('[data-pkk]').forEach(b => b.onclick = () => { if (PK.kind === b.dataset.pkk) return; PK.kind = b.dataset.pkk; PK.res = null; pkRenderList(); window.scrollTo(0, 0); });
+  host.querySelectorAll('[data-pkk]').forEach(b => b.onclick = () => { if (PK.kind === b.dataset.pkk) return; PK.kind = b.dataset.pkk; PK.res = null; PK.bl = null; pkRenderList(); window.scrollTo(0, 0); });
 }
 function pkRenderKir() {
   const host = $('pkBody'), art = PK.kind === 'art';
   const res = PK.res ? `<div class="card pkok">${PK.res}</div>` : '';
   if (!PK.kir) { host.innerHTML = `<div class="empty">Yuklanmoqda…</div>`; return; }
+  if (PK.bd) return pkRenderBound();
   const K = {items: PK.kir.items.filter(x => (x.src === 'a') === art)};
   if (!K.items.length) { host.innerHTML = res + `<div class="card"><div class="empty">${art ? "Bog'lanmagan Artel kodi yo'q 👍" : "Kirimda nomi topilmagan tovar yo'q 👍"}</div></div>`; return; }
   host.innerHTML = res + `<div class="hint pkh">${art ? "Artel jo'natmasidagi kod «Artel kodi ↔ Товар ид» jadvalida yo'q. Bog'lasangiz — jo'natmalari darhol ulanadi va kod eslab qolinadi (jadvalni qayta yuklasangiz ham bo'ladi)."
@@ -1794,28 +1802,63 @@ function pkRenderKir() {
       <button class="pkgo" data-kb="${i}">Bog'lash</button></div>`).join('')}</div>`;
   host.querySelectorAll('[data-kb]').forEach(b => b.onclick = () => pkBindOpen(K.items[+b.dataset.kb]));
 }
-async function pkBindOpen(x) {
-  PK.bind = {x, cand: null, sel: null, q: '', found: null, err: null};
+// --- bog'langanlar: Artel kodi / kirim nomi → tovar (qayta bog'lash, o'chirish) ---
+async function pkBoundLoad() {
+  const kind = PK.kind, q = PK.bq || '', seq = PK.bseq = (PK.bseq || 0) + 1;
+  try { const r = await api(`pending/bound?kind=${kind === 'art' ? 'art' : 'kir'}&q=${encodeURIComponent(q)}`); if (seq !== PK.bseq) return; PK.bl = {...r, kind, q}; }
+  catch (e) { if (seq === PK.bseq) PK.bl = {items: [], total: 0, kind, q, err: e.message}; }
+  if (PK.bd && !PK.bind && PK.kind === kind) pkRenderList();
+}
+function pkRenderBound() {
+  const host = $('pkBody'), art = PK.kind === 'art', L = PK.bl;
+  const res = PK.res ? `<div class="card pkok">${PK.res}</div>` : '';
+  if (!L || L.kind !== PK.kind || L.q !== (PK.bq || '')) { if (!L || L.kind !== PK.kind) host.innerHTML = res + `<div class="empty">Yuklanmoqda…</div>`; pkBoundLoad(); if (!L || L.kind !== PK.kind) return; }
+  const fmt = s => (s ? new Date(s).toLocaleString('ru-RU', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '');
+  const how = x => (x.src === 'manual' ? `<span class="bdchip m">qo'lda${x.by ? ' · ' + esc(x.by) : ''} · ${fmt(x.at)}</span>`
+    : x.src === 'map' ? `<span class="bdchip g">jadvaldan · ${fmt(x.at)}</span>` : `<span class="bdchip">${fmt(x.at)}</span>`);
+  host.innerHTML = res + `<input class="pkin" id="pkBq" placeholder="🔍 ${art ? 'Artel kodi, Artel nomi' : 'Kirim faylidagi nom'} yoki bizdagi tovar / ID" value="${esc(PK.bq || '')}" autocomplete="off">
+    <div class="hint pkh">${art ? "Xato ulangan bo'lsa — «↺ Qayta bog'lash»: jo'natmalari darhol yangi tovarga o'tadi (Zakaz, Yo'lda qayta hisoblanadi)."
+      : "Xato ulangan bo'lsa — «↺ Qayta bog'lash». Keyingi kirim fayllarida yangi tovarga tushadi; allaqachon yuklangan kirimni to'g'rilash uchun o'sha kunlar faylini qayta yuklang."}</div>
+    ${L.err ? `<div class="errbox">${esc(L.err)}</div>` : ''}
+    <div class="pkl">${L.items.map((x, i) => `<div class="pkr"><div><b>${esc(x.name || x.code)}</b>
+        <span class="m">${art ? `Artel kodi ${esc(x.code)}${x.docs ? ` · ${x.docs} hujjat · ${nf0.format(Math.round(x.qty || 0))} dona` : ''}` : 'kirim faylidagi nom'}</span>
+        <div class="bdarrow">→ <b>${esc(x.pname)}</b> · ID ${x.pid}</div><div>${how(x)}</div></div>
+      <button class="pkgo" data-rb="${i}">↺ Qayta bog'lash</button></div>`).join('') || `<div class="card"><div class="empty">${PK.bq ? 'Topilmadi' : "Bog'langan yo'q"}</div></div>`}</div>
+    ${L.items.length < L.total && !PK.bq ? `<div class="hint" style="text-align:center">Oxirgi ${L.items.length} tasi · jami ${nf0.format(L.total)} — qidiruvdan foydalaning</div>` : ''}`;
+  let t = null;
+  const bi = $('pkBq');
+  if (PK.bfocus) { bi.focus(); bi.setSelectionRange(bi.value.length, bi.value.length); }
+  bi.oninput = e => { PK.bfocus = true; clearTimeout(t); t = setTimeout(() => { PK.bq = e.target.value.trim(); pkBoundLoad(); }, 350); };
+  bi.onblur = () => { PK.bfocus = false; };
+  host.querySelectorAll('[data-rb]').forEach(b => b.onclick = () => { const x = L.items[+b.dataset.rb];
+    pkBindOpen({...x, how: x.src, src: art ? 'a' : undefined, codes: x.code, orders: x.docs || 0, qty: x.qty || 0, usd: 0}, true); });
+}
+async function pkBindOpen(x, re) {
+  PK.bind = {x, re: !!re, cand: null, sel: null, q: '', found: null, err: null};
   PK.res = null; pkRenderBind(); window.scrollTo(0, 0);
-  try { PK.bind.cand = (await api('pending/kirim/cand?key=' + encodeURIComponent(x.key))).similar; }
+  try { PK.bind.cand = (await api((re ? 'pending/bound/cand?key=' : 'pending/kirim/cand?key=') + encodeURIComponent(x.key))).similar.filter(c => !re || c.id !== x.pid); }
   catch (e) { PK.bind.cand = []; PK.bind.err = e.message; }
   if (PK.bind && PK.bind.x === x) pkRenderBind();   // avtomatik tanlanmaydi — model kodi 1 harfga farq qilishi mumkin
 }
 function pkRenderBind() {
   const B = PK.bind, x = B.x;
   const opt = c => `<button class="pkcand${B.sel === c.id ? ' on' : ''}" data-sel="${c.id}"><span><b>${esc(c.name)}</b><br><span class="hint">ID ${c.id} · ${esc(c.cat || '')}${c.score != null ? ` · ${c.score}% o'xshash` : ''}</span></span>${B.sel === c.id ? '<span>✓</span>' : ''}</button>`;
-  $('pkBody').innerHTML = `<button class="tchip back" id="pkBback">‹ ${x.src === 'a' ? 'Artel kodi' : 'Kirim nomi'}</button>
+  const selName = ((B.cand || []).concat(B.found || []).find(c => c.id === B.sel) || {}).name;
+  $('pkBody').innerHTML = `<button class="tchip back" id="pkBback">‹ ${x.src === 'a' ? 'Artel kodi' : 'Kirim nomi'}${B.re ? " · Bog'langan" : ''}</button>
   <div class="card pkform">
-    <div><b class="pkt">${esc(x.name)}</b><div class="hint">${x.src === 'a' ? `Artel jo'natmasida · kod ${esc(x.codes)}` : `kirim faylida${x.codes ? ` · kod ${esc(x.codes)}` : ''} · ${esc(x.cat || '—')} · ${esc(x.brand || '—')}`}</div>
-      <div><span class="pkc q">kirim ${nf0.format(Math.round(x.qty))} dona${x.usd ? ' · ' + usd(x.usd) : ''}</span>${x.orders ? `<span class="pkc">${x.orders} zakaz</span>` : ''}</div></div>
+    <div><b class="pkt">${esc(x.name)}</b><div class="hint">${x.src === 'a' ? `Artel jo'natmasida · kod ${esc(x.codes)}` : B.re ? 'kirim faylidagi nom' : `kirim faylida${x.codes ? ` · kod ${esc(x.codes)}` : ''} · ${esc(x.cat || '—')} · ${esc(x.brand || '—')}`}</div>
+      ${x.qty ? `<div><span class="pkc q">${x.src === 'a' ? "jo'natma" : 'kirim'} ${nf0.format(Math.round(x.qty))} dona${x.usd ? ' · ' + usd(x.usd) : ''}</span>${x.orders ? `<span class="pkc">${x.orders} ${x.src === 'a' ? 'hujjat' : 'zakaz'}</span>` : ''}</div>` : ''}</div>
+    ${B.re ? `<div class="bdcmp"><span>Hozir:<b class="old">${esc(x.pname)}</b><span class="hint">ID ${x.pid}</span></span>
+      <span>Yangi:<b>${selName ? esc(selName) : '— tanlang —'}</b>${B.sel ? `<span class="hint">ID ${B.sel}</span>` : ''}</span></div>` : ''}
     <div class="hint">Spravochnikdagi qaysi tovar?${B.cand && B.cand.length ? ' (nomi o\'xshashlari)' : ''}</div>
     ${B.cand == null ? '<div class="empty">Yuklanmoqda…</div>' : B.cand.length ? B.cand.map(opt).join('') : `<div class="hint">O'xshash nom topilmadi — qidiring</div>`}
     <input class="pkin" id="pkQ" placeholder="🔍 Boshqa tovarni nomi yoki ID bo'yicha qidirish" value="${esc(B.q)}">
     ${B.found ? (B.found.length ? B.found.map(opt).join('') : `<div class="hint">Topilmadi</div>`) : ''}
     <div id="pkErr">${B.err ? `<div class="errbox">${esc(B.err)}</div>` : ''}</div>
-    <button class="btn primary" id="pkBind" ${B.sel ? '' : 'disabled'}>${PK.busy ? 'Saqlanmoqda…' : "Bog'lash"}</button>
-    <div class="pknew"><span class="hint">Spravochnikda umuman yo'q bo'lsa — yangi tovar:</span>
-      <div class="pkbtns"><input class="pkin" id="pkNewId" inputmode="numeric" placeholder="Товар Ид"><button class="btn" id="pkNewGo">Yangi tovar ›</button></div></div>
+    <button class="btn primary" id="pkBind" ${B.sel ? '' : 'disabled'}>${PK.busy ? 'Saqlanmoqda…' : B.re ? "↺ Qayta bog'lash" : "Bog'lash"}</button>
+    ${B.re ? `<button class="btn" id="pkUnbind" ${PK.busy ? 'disabled' : ''}>✕ Bog'lanishni o'chirish${x.src === 'a' ? ' (kod «Bog\'lanmagan»ga qaytadi)' : ''}</button>`
+      : `<div class="pknew"><span class="hint">Spravochnikda umuman yo'q bo'lsa — yangi tovar:</span>
+      <div class="pkbtns"><input class="pkin" id="pkNewId" inputmode="numeric" placeholder="Товар Ид"><button class="btn" id="pkNewGo">Yangi tovar ›</button></div></div>`}
   </div>`;
   $('pkBback').onclick = () => { PK.bind = null; pkRenderList(); window.scrollTo(0, 0); };
   document.querySelectorAll('[data-sel]').forEach(b => b.onclick = () => { B.sel = +b.dataset.sel; pkRenderBind(); });
@@ -1826,6 +1869,7 @@ function pkRenderBind() {
   }, 350); };
   $('pkBind').onclick = async () => {
     if (!B.sel || PK.busy) return;
+    if (B.re) return pkRebind(B, B.sel);
     PK.busy = true; pkRenderBind();
     try {
       const r = await api('pending/kirim/bind', {key: x.key, product_id: B.sel});
@@ -1837,7 +1881,24 @@ function pkRenderBind() {
     } catch (e) { B.err = e.message; }
     PK.busy = false; if (PK.bind) pkRenderBind();
   };
-  $('pkNewGo').onclick = () => { const id = +($('pkNewId').value || '').trim(); if (!(id > 0)) { B.err = 'Товар Ид ni yozing (raqam)'; pkRenderBind(); return; } PK.bind = null; pkOpen(id, false, x.key); };
+  const ub = $('pkUnbind'); if (ub) ub.onclick = () => pkRebind(B, null);
+  const ng = $('pkNewGo'); if (ng) ng.onclick = () => { const id = +($('pkNewId').value || '').trim(); if (!(id > 0)) { B.err = 'Товар Ид ni yozing (raqam)'; pkRenderBind(); return; } PK.bind = null; pkOpen(id, false, x.key); };
+}
+async function pkRebind(B, pid) {
+  if (PK.busy) return;
+  const x = B.x;
+  PK.busy = true; pkRenderBind();
+  try {
+    const r = await api('pending/rebind', {key: x.key, product_id: pid});
+    const nm = pid ? (((B.cand || []).concat(B.found || []).find(c => c.id === pid) || {}).name || 'ID ' + pid) : null;
+    PK.res = pid ? `<b>↺ Qayta bog'landi: ${esc(x.name || x.code)}</b><div class="hint">${esc(x.pname)} → <b>${esc(nm)}</b>${x.src === 'a' ? ` · jo'natmalar ko'chdi: ${nf0.format(r.rows || 0)} qator` : ''}</div>`
+      : `<b>✕ Bog'lanish o'chirildi: ${esc(x.name || x.code)}</b><div class="hint">${x.src === 'a' ? "kod «Bog'lanmagan»ga qaytdi" : "keyingi kirim faylida qayta so'raladi"}</div>`;
+    PK.bind = null; PK.bl = null; NEED_REFRESH = true;
+    if (x.src === 'a' && typeof SH !== 'undefined') { SH.o = null; SH.t = null; }
+    if (typeof MX !== 'undefined') MX.od = null;
+    pkRenderList(); window.scrollTo(0, 0); pkLoad();
+  } catch (e) { B.err = e.message; }
+  PK.busy = false; if (PK.bind) pkRenderBind();
 }
 async function pkCat(cid) {
   if (!cid) return null;
@@ -1930,6 +1991,114 @@ async function pkSave(next) {
     if (next && rest.length) pkOpen(rest[0].id, true); else { pkRenderList(); window.scrollTo(0, 0); }
     pkLoad();
   } catch (e) { PK.busy = false; pkRenderForm(); err(e.message); }
+}
+// ============================================================ ✏️ TOVARLAR (024_edits.sql)
+// Spravochnikdagi tovarni fayl yuklamay tahrirlash. Qo'lda o'zgartirilgan maydon keyingi spravochnik faylida
+// saqlanib qoladi; fayldagi farq ko'rsatiladi va «↺ fayldagiga qaytarish» mumkin.
+const ED = {q: '', items: null, seq: 0, d: null, f: null, busy: false, res: null, focus: false};
+const ED_BASE = {name: 'Tovar nomi', category_id: 'Kategoriya', brand: 'Brend', status: 'Status'};
+async function edSearch() {
+  const q = ED.q, seq = ++ED.seq;
+  if (q.length < 2) { ED.items = null; return edRender(); }
+  try { const r = await api('pending/prod/search?q=' + encodeURIComponent(q)); if (seq !== ED.seq) return; ED.items = r.items; }
+  catch (e) { if (seq === ED.seq) ED.items = {err: e.message}; }
+  if (!ED.d) edRender();
+}
+function edRender() {
+  const host = $('edBody');
+  if (!host) return;
+  if (ED.d) return edRenderForm();
+  const it = ED.items;
+  host.innerHTML = `${ED.res ? `<div class="card pkok">${ED.res}</div>` : ''}
+    <div class="hint pkh">Spravochnikdagi istalgan tovar: nomi, kategoriyasi, brendi, statusi va xususiyatlari — fayl yuklamasdan. Qo'lda o'zgartirilgani keyingi spravochnik faylida saqlanib qoladi.</div>
+    <input class="pkin" id="edQ" placeholder="🔍 Tovar nomi yoki ID" value="${esc(ED.q)}" autocomplete="off">
+    ${!it ? `<div class="hint" style="text-align:center;margin-top:8px">Kamida 2 ta harf yoki ID yozing</div>`
+      : it.err ? `<div class="errbox">${esc(it.err)}</div>`
+      : it.length ? `<div class="pkl">${it.map(x => `<div class="pkr"><div><b>${esc(x.name)}</b><span class="m">ID ${x.id} · ${esc(x.cat)} · ${esc(x.brand || '—')}${x.status ? ' · ' + esc(x.status) : ''}</span>
+          <div>${x.chips.map(c => `<span class="bdchip">${esc(c)}</span>`).join('')}${x.edited ? `<span class="bdchip m">✏️ qo'lda o'zgartirilgan</span>` : ''}${x.diff ? `<span class="bdchip y">faylda boshqacha</span>` : ''}</div></div>
+          <button class="pkgo" data-ed="${x.id}">✏️ Tahrirlash</button></div>`).join('')}</div>`
+      : `<div class="card"><div class="empty">Topilmadi</div></div>`}`;
+  const i = $('edQ');
+  if (ED.focus) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  let t = null;
+  i.oninput = e => { ED.focus = true; clearTimeout(t); t = setTimeout(() => { ED.q = e.target.value.trim(); edSearch(); }, 350); };
+  i.onblur = () => { ED.focus = false; };
+  host.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => edOpen(+b.dataset.ed));
+}
+async function edOpen(id, keepRes) {
+  if (!keepRes) ED.res = null;
+  $('edBody').innerHTML = `<div class="empty">Yuklanmoqda…</div>`; window.scrollTo(0, 0);
+  try {
+    const d = await api('pending/prod/' + id);
+    ED.d = d;
+    const x = d.item;
+    ED.f = {name: x.name, category_id: x.category_id, brand: x.brand || '', status: x.status || '', attrs: {}};
+    for (const [k, v] of Object.entries(x.attrs || {})) ED.f.attrs[+k] = v == null ? '' : String(v);
+    await pkCat(x.category_id);
+  } catch (e) { ED.d = null; $('edBody').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  edRenderForm();
+}
+function edRenderForm() {
+  const d = ED.d, f = ED.f, x = d.item, C = PK.cat[f.category_id], E = d.edits || {vals: {}, diff: {}};
+  const grp = {}; d.categories.forEach(c => (grp[c.grp] = grp[c.grp] || []).push(c));
+  const dl = (id, vals) => `<datalist id="${id}">${(vals || []).map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+  const ed = k => (k in E.vals ? ' edm' : '');
+  const lab = k => (k in E.vals ? ` <span class="bdchip m">✏️ qo'lda</span>` : '');
+  const catName = id => (d.categories.find(c => c.id === +id) || {}).name || id;
+  const diffRow = (k, label) => (k in E.diff ? `<div class="edd"><span>Faylda: <b>${esc(k === 'category_id' ? catName(E.diff[k]) : (E.diff[k] ?? '—'))}</b></span><button data-rv="${k}">↺ fayldagiga qaytarish</button></div>` : '');
+  const attrsHtml = !C ? `<div class="empty">Yuklanmoqda…</div>`
+    : !C.attrs.length ? `<div class="hint">Bu kategoriyada xususiyat yo'q</div>`
+    : `<div class="pkg2">${C.attrs.map(a => `<div class="pkf"><label>${esc(a.name)}${a.unit ? ', ' + esc(a.unit) : ''}${lab('a' + a.slot)}</label>
+        <input class="pkin${ed('a' + a.slot)}" data-a="${a.slot}" ${a.type === 'number' ? 'inputmode="decimal"' : ''} list="edA${a.slot}" value="${esc(f.attrs[a.slot] ?? '')}">
+        ${dl('edA' + a.slot, a.values)}${diffRow('a' + a.slot)}</div>`).join('')}</div>`;
+  const ndiff = Object.keys(E.diff || {}).length, nval = Object.keys(E.vals || {}).length;
+  $('edBody').innerHTML = `<button class="tchip back" id="edBack">‹ Qidiruv</button>
+  ${ED.res ? `<div class="card pkok" style="margin-top:8px">${ED.res}</div>` : ''}
+  <div class="card pkform">
+    <div><b class="pkt">${esc(x.name)}</b><div class="hint">ID ${x.id}${x.file ? ` · spravochnik: ${esc(x.file)}` : ''}${nval ? ` · qo'lda o'zgartirilgan: ${nval} maydon` : ''}</div></div>
+    ${ndiff ? `<div class="edd"><span>⚠ Oxirgi spravochnik faylida ${ndiff} ta maydon boshqacha — sizniki saqlab qolindi</span><button data-rv="*">↺ hammasini fayldagiga</button></div>` : ''}
+    <div class="pkf"><label>Tovar nomi *${lab('name')}</label><input class="pkin${ed('name')}" id="edName" value="${esc(f.name)}">${diffRow('name')}</div>
+    <div class="pkg2">
+      <div class="pkf"><label>Kategoriya *${lab('category_id')}</label><select class="pkin${ed('category_id')}" id="edCat">
+        ${Object.keys(grp).map(g => `<optgroup label="${esc(g)}">${grp[g].map(c => `<option value="${c.id}" ${c.id === f.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select>${diffRow('category_id')}</div>
+      <div class="pkf"><label>Brend *${lab('brand')}</label><input class="pkin${ed('brand')}" id="edBrand" list="edBr" value="${esc(f.brand)}">${dl('edBr', C ? C.brands : [])}${diffRow('brand')}</div>
+    </div>
+    <div class="pkf"><label>Status${lab('status')}</label><div class="pkst">${d.statuses.map(s => `<button class="${s === f.status ? 'on' : ''}" data-st="${esc(s)}">${esc(s)}</button>`).join('')}
+      <input class="pkin sm" id="edStatus" placeholder="boshqa" value="${d.statuses.includes(f.status) ? '' : esc(f.status)}"></div>${diffRow('status')}</div>
+    <div class="pksec">Xususiyatlar — ${esc(catName(f.category_id))}</div>
+    ${attrsHtml}
+    <div id="edErr"></div>
+    <button class="btn primary" id="edSave" ${ED.busy ? 'disabled' : ''}>${ED.busy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
+    <div class="hint">O'zgarish darhol barcha tablarga kiradi (filtr, Qirqim, Tovarlar). Qo'lda o'zgartirilgan maydon keyingi spravochnik faylida saqlanib qoladi; faylda boshqacha bo'lsa — shu yerda ko'rsatiladi.</div>
+  </div>`;
+  $('edBack').onclick = () => { ED.d = null; ED.f = null; edRender(); window.scrollTo(0, 0); };
+  $('edName').oninput = e => { f.name = e.target.value; };
+  $('edBrand').oninput = e => { f.brand = e.target.value; };
+  $('edStatus').oninput = e => { f.status = e.target.value; document.querySelectorAll('#edBody .pkst [data-st]').forEach(b => b.classList.remove('on')); };
+  document.querySelectorAll('#edBody .pkst [data-st]').forEach(b => b.onclick = () => { f.status = f.status === b.dataset.st ? '' : b.dataset.st; edRenderForm(); });
+  document.querySelectorAll('#edBody .pkin[data-a]').forEach(i => i.oninput = () => { f.attrs[+i.dataset.a] = i.value; });
+  $('edCat').onchange = async e => { f.category_id = +e.target.value; f.attrs = {}; edRenderForm(); await pkCat(f.category_id); edRenderForm(); };
+  document.querySelectorAll('#edBody [data-rv]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await api(`pending/prod/${x.id}/revert`, {field: b.dataset.rv}); ED.res = `<b>↺ Fayldagi qiymat qaytarildi</b>`; NEED_REFRESH = true; edOpen(x.id, true); }
+    catch (er) { b.disabled = false; $('edErr').innerHTML = `<div class="errbox">${esc(er.message)}</div>`; }
+  });
+  $('edSave').onclick = edSave;
+}
+async function edSave() {
+  const f = ED.f, x = ED.d.item, err = m => { $('edErr').innerHTML = `<div class="errbox">${esc(m)}</div>`; };
+  if (!f.name.trim()) return err('Tovar nomini yozing');
+  if (!f.brand.trim()) return err('Brendni yozing');
+  ED.busy = true; edRenderForm();
+  try {
+    const r = await api('pending/prod/' + x.id, {name: f.name.trim(), category_id: f.category_id, brand: f.brand.trim(), status: f.status || null, attrs: f.attrs});
+    const C = PK.cat[f.category_id] || {attrs: []};
+    const nm = k => ED_BASE[k] || ((C.attrs.find(a => 'a' + a.slot === k) || {}).name) || k;
+    ED.res = r.changed.length ? `<b>✅ Saqlandi</b><div class="hint">O'zgardi: ${r.changed.map(nm).map(esc).join(', ')}</div>` : `<b>O'zgarish yo'q</b>`;
+    if (r.changed.length) { NEED_REFRESH = true; ED.items = null; if (ED.q) edSearch(); }
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } catch (e) {}
+    ED.busy = false; edOpen(x.id, true);
+  } catch (e) { ED.busy = false; edRenderForm(); err(e.message); }
 }
 async function loadHistory() {
   const host = $('upHist');

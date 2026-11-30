@@ -183,9 +183,9 @@ async def _alias(con, key: str, pid: int, uid: int) -> None:
     codes = [r[0] for r in await con.fetch("SELECT DISTINCT product_code FROM receipt_pending WHERE prod_key = $1 "
                                            "AND product_code IS NOT NULL", key)]
     await con.executemany(
-        """INSERT INTO product_aliases (alias_key, product_id, created_by) VALUES ($1, $2, $3)
+        """INSERT INTO product_aliases (alias_key, product_id, created_by, src) VALUES ($1, $2, $3, 'manual')
            ON CONFLICT (alias_key) DO UPDATE SET product_id = EXCLUDED.product_id, created_by = EXCLUDED.created_by,
-             created_at = now()""", [("n:" + key, pid, uid)] + [("c:" + c, pid, uid) for c in codes])
+             created_at = now(), src = 'manual'""", [("n:" + key, pid, uid)] + [("c:" + c, pid, uid) for c in codes])
 
 
 @router.get("/kirim")
@@ -244,19 +244,28 @@ _COL = {"бел": ("white", "оқ", "white"), "чер": ("black", "қора"), "
 def _model_tokens(name: str) -> list[str]:
     import re
     out = []
-    for t in re.split(r"[\s(),/]+", name or ""):
-        c = re.sub(r"[^0-9a-zа-я]", "", t.lower())
+    parts = [re.sub(r"[^0-9a-zа-я]", "", t.lower()) for t in re.split(r"[\s(),/]+", name or "")]
+    parts = [c for c in parts if c]
+    # «HD 276» — harf va raqam alohida yozilgan bo'lsa, qo'shib ham olinadi (hd276)
+    cand = parts + [a + b for a, b in zip(parts, parts[1:]) if re.fullmatch(r"[a-z]{1,5}", a) and re.match(r"\d", b)]
+    for c in cand:
         if re.search(r"\d", c) and re.search(r"[a-zа-я]", c) and len(c) >= 4 and not re.fullmatch(r"\d+(кг|л|kw|s)", c):
             out.append(c)
-    return sorted(out, key=len, reverse=True)
+    return sorted(set(out), key=len, reverse=True)
 
 
 async def _art_cand(request, material: str):
-    import re
     async with request.app.state.pool.acquire() as con:
-        name = await con.fetchval("SELECT max(mat_name) FROM sup_ship WHERE material = $1 AND product_id IS NULL", material)
+        name = await con.fetchval("SELECT max(mat_name) FROM sup_ship WHERE material = $1", material)
         if name is None:
-            raise HTTPException(404, "Bu kod endi kutayotganlar ro'yxatida yo'q")
+            raise HTTPException(404, "Bu kod jo'natmalarda topilmadi")
+        return await _name_cand(con, name)
+
+
+async def _name_cand(con, name: str) -> dict:
+    """Nom (Artel / kirim fayli) → spravochnikdan o'xshashlar: model kodi bo'yicha, rang hisobga olinadi."""
+    import re
+    if True:
         toks = _model_tokens(name)
         cand = []
         for t in toks[:2]:
@@ -311,9 +320,9 @@ async def kirim_bind(req: BindReq, request: Request, user: User = Depends(upload
             from loaders_ship import rebind_ship
             async with con.transaction():
                 await con.execute(
-                    """INSERT INTO product_aliases (alias_key, product_id, created_by) VALUES ($1, $2, $3)
+                    """INSERT INTO product_aliases (alias_key, product_id, created_by, src) VALUES ($1, $2, $3, 'manual')
                        ON CONFLICT (alias_key) DO UPDATE SET product_id = EXCLUDED.product_id, created_by = EXCLUDED.created_by,
-                       created_at = now()""", "am:" + req.key[2:], req.product_id, user.id)
+                       created_at = now(), src = 'manual'""", "am:" + req.key[2:], req.product_id, user.id)
                 n = await rebind_ship(con)
             log.info("Artel kodi bog'landi: %s → %s (user %s)", req.key, req.product_id, user.id)
             return {"ok": True, "ship_rows": n, "rec_rows": 0, "rec_qty": 0}
@@ -322,3 +331,227 @@ async def kirim_bind(req: BindReq, request: Request, user: User = Depends(upload
             res = await resolve_pending(con)
     log.info("Kirim nomi qo'lda bog'landi: %s → %s (user %s)", req.key, req.product_id, user.id)
     return {"ok": True, "rec_rows": res.get("rec_rows", 0), "rec_qty": res.get("rec_qty", 0)}
+
+
+# ---------------------------------------------------------------------------
+# Bog'langanlar: Artel kodi / kirim nomi → tovar (ko'rish, qayta bog'lash, o'chirish)
+@router.get("/bound")
+async def bound_list(kind: str, request: Request, q: str = "", limit: int = 60, user: User = Depends(uploader)):
+    """kind=art — Artel kodlari ('am:'), kind=kir — kirim nomlari ('n:'). q — kod / nom / tovar / ID bo'yicha."""
+    pre = "am:" if kind == "art" else "n:"
+    q = (q or "").strip()
+    words = [w for w in q.split() if w][:5]
+    async with request.app.state.pool.acquire() as con:
+        params: list = [pre + "%", min(max(limit, 1), 300)]
+        conds = []
+        for w in words:
+            params += [f"%{w}%", w]
+            i = len(params) - 1
+            conds.append(f"(a.alias_key ILIKE ${i} OR p.name ILIKE ${i} OR p.product_id::text = ${i + 1} "
+                         f"OR s.mat_name ILIKE ${i})")
+        rows = await con.fetch(f"""
+WITH s AS (SELECT material, max(mat_name) mat_name, count(DISTINCT doc_no) docs, sum(qty)::float8 qty
+           FROM sup_ship GROUP BY 1)
+SELECT a.alias_key, a.product_id, a.src, a.created_at, a.created_by, p.name pname, c.name cname,
+       u.first_name uname, s.mat_name, s.docs, s.qty
+FROM product_aliases a JOIN products p USING (product_id) JOIN categories c ON c.id = p.category_id
+LEFT JOIN users u ON u.tg_id = a.created_by
+LEFT JOIN s ON a.alias_key = 'am:' || s.material
+WHERE a.alias_key LIKE $1 {('AND ' + ' AND '.join(conds)) if conds else ''}
+ORDER BY (a.src = 'manual') DESC NULLS LAST, a.created_at DESC LIMIT $2""", *params)
+        total = await con.fetchval("SELECT count(*) FROM product_aliases WHERE alias_key LIKE $1", pre + "%")
+    out = []
+    for r in rows:
+        k = r["alias_key"]
+        out.append({"key": ("a:" if kind == "art" else "n:") + k.split(":", 1)[1], "code": k.split(":", 1)[1],
+                    "name": r["mat_name"] if kind == "art" else k.split(":", 1)[1],
+                    "pid": r["product_id"], "pname": r["pname"], "cat": r["cname"], "src": r["src"],
+                    "by": r["uname"], "at": r["created_at"], "docs": r["docs"], "qty": r["qty"]})
+    return {"items": out, "total": total}
+
+
+class RebindReq(BaseModel):
+    key: str                      # a:<material> | n:<nom kaliti>
+    product_id: int | None = None  # None — bog'lanishni o'chirish
+
+
+@router.post("/rebind")
+async def rebind(req: RebindReq, request: Request, user: User = Depends(uploader)):
+    kind, _, code = req.key.partition(":")
+    if kind not in ("a", "n") or not code:
+        raise HTTPException(422, "Noto'g'ri kalit")
+    akey = ("am:" if kind == "a" else "n:") + code
+    async with request.app.state.pool.acquire() as con:
+        if req.product_id is not None and not await con.fetchval("SELECT 1 FROM products WHERE product_id = $1",
+                                                                 req.product_id):
+            raise HTTPException(404, "Tovar spravochnikda topilmadi")
+        old = await con.fetchval("SELECT product_id FROM product_aliases WHERE alias_key = $1", akey)
+        n = 0
+        async with con.transaction():
+            if req.product_id is None:
+                await con.execute("DELETE FROM product_aliases WHERE alias_key = $1", akey)
+                if kind == "a":                 # jo'natmalari — yana «Bog'lanmagan»ga
+                    n = int((await con.execute("UPDATE sup_ship SET product_id = NULL WHERE material = $1", code)).split()[-1])
+            else:
+                await con.execute(
+                    """INSERT INTO product_aliases (alias_key, product_id, created_by, src) VALUES ($1, $2, $3, 'manual')
+                       ON CONFLICT (alias_key) DO UPDATE SET product_id = EXCLUDED.product_id, created_by = EXCLUDED.created_by,
+                       created_at = now(), src = 'manual'""", akey, req.product_id, user.id)
+                if kind == "a":
+                    from loaders_ship import rebind_ship
+                    n = await rebind_ship(con)
+    log.info("Bog'lanish o'zgardi: %s %s → %s (user %s)", akey, old, req.product_id, user.id)
+    return {"ok": True, "old": old, "rows": n}
+
+
+@router.get("/bound/cand")
+async def bound_cand(key: str, request: Request, user: User = Depends(uploader)):
+    """Qayta bog'lash uchun o'xshashlar: Artel kodi — Artel nomidan, kirim nomi — nomning o'zidan."""
+    kind, _, code = key.partition(":")
+    if kind == "a":
+        return await _art_cand(request, code)
+    async with request.app.state.pool.acquire() as con:
+        return await _name_cand(con, code)
+
+
+# ---------------------------------------------------------------------------
+# ✏️ Tovarlar: spravochnikdagi tovarni fayl yuklamay tahrirlash (024_edits.sql, product_edits.py)
+def _attrs_js(v):
+    return v if isinstance(v, dict) else json.loads(v or "{}")
+
+
+@router.get("/prod/search")
+async def prod_search(q: str, request: Request, user: User = Depends(uploader)):
+    q = (q or "").strip()
+    if len(q) < 2:
+        return {"items": []}
+    async with request.app.state.pool.acquire() as con:
+        pid = int(q) if q.isdigit() else None
+        words = [w for w in q.split() if w][:6]
+        cond = " AND ".join(f"p.name ILIKE ${i + 2}" for i in range(len(words))) or "FALSE"
+        rows = await con.fetch(
+            f"""SELECT p.product_id, p.name, p.brand, p.status, p.attrs, p.category_id, c.name cname,
+                       e.product_id IS NOT NULL edited, COALESCE(e.diff, '{{}}'::jsonb) <> '{{}}'::jsonb has_diff
+                FROM products p JOIN categories c ON c.id = p.category_id
+                LEFT JOIN product_edits e ON e.product_id = p.product_id
+                WHERE p.product_id = $1 OR ({cond}) ORDER BY p.product_id = $1 DESC, length(p.name) LIMIT 30""",
+            pid, *[f"%{w}%" for w in words])
+        names = {(r["category_id"], r["slot"]): r["name"] for r in await con.fetch(
+            "SELECT category_id, slot, name FROM category_attributes WHERE category_id = ANY($1::int[]) AND is_filter",
+            list({r["category_id"] for r in rows}))}
+    out = []
+    for r in rows:
+        a = _attrs_js(r["attrs"])
+        chips = [f"{names[(r['category_id'], int(k[1:]))]}: {v}" for k, v in a.items()
+                 if k[1:].isdigit() and (r["category_id"], int(k[1:])) in names and v not in (None, "")][:4]
+        out.append({"id": r["product_id"], "name": r["name"], "brand": r["brand"], "cat": r["cname"],
+                    "status": r["status"], "chips": chips, "edited": r["edited"], "diff": r["has_diff"]})
+    return {"items": out}
+
+
+@router.get("/prod/{pid}")
+async def prod_get(pid: int, request: Request, user: User = Depends(uploader)):
+    async with request.app.state.pool.acquire() as con:
+        p = await con.fetchrow("""SELECT p.*, u.file_name, u.finished_at FROM products p
+                                  LEFT JOIN uploads u ON u.id = p.upload_id WHERE p.product_id = $1""", pid)
+        if not p:
+            raise HTTPException(404, "Tovar topilmadi")
+        e = await con.fetchrow("SELECT vals, diff, updated_at, updated_by FROM product_edits WHERE product_id = $1", pid)
+        cats = [dict(r) for r in await con.fetch("SELECT id, name, grp FROM categories ORDER BY grp, name")]
+        statuses = [r[0] for r in await con.fetch(
+            "SELECT status FROM products WHERE status IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 8")]
+    a = _attrs_js(p["attrs"])
+    return {"item": {"id": pid, "name": p["name"], "category_id": p["category_id"], "brand": p["brand"],
+                     "status": p["status"], "attrs": {k[1:]: v for k, v in a.items() if k[1:].isdigit()},
+                     "file": p["file_name"], "file_at": p["finished_at"]},
+            "edits": {"vals": _attrs_js(e["vals"]), "diff": _attrs_js(e["diff"]), "at": e["updated_at"]} if e else None,
+            "categories": cats, "statuses": statuses}
+
+
+class ProdEditReq(BaseModel):
+    name: str
+    category_id: int
+    brand: str
+    status: str | None = None
+    attrs: dict[int, str | float | None] = {}
+
+
+@router.post("/prod/{pid}")
+async def prod_save(pid: int, req: ProdEditReq, request: Request, user: User = Depends(uploader)):
+    import product_edits as PE
+    name, brand = clean_text(req.name), clean_text(req.brand)
+    if not name or not brand:
+        raise HTTPException(400, "Tovar nomi va brend majburiy")
+    async with request.app.state.pool.acquire() as con:
+        p = await con.fetchrow("SELECT name, category_id, brand, status, attrs FROM products WHERE product_id = $1", pid)
+        if not p:
+            raise HTTPException(404, "Tovar topilmadi")
+        if not await con.fetchval("SELECT 1 FROM categories WHERE id = $1", req.category_id):
+            raise HTTPException(400, "Kategoriya topilmadi")
+        types = {r["slot"]: r["data_type"] for r in await con.fetch(
+            "SELECT slot, data_type FROM category_attributes WHERE category_id = $1", req.category_id)}
+        new = {"name": name, "category_id": req.category_id, "brand": brand, "status": clean_text(req.status)}
+        for slot, v in req.attrs.items():
+            if slot not in types:
+                continue
+            if v is None or (isinstance(v, str) and not v.strip()):
+                new[f"a{slot}"] = None
+            elif types[slot] == "number":
+                n = to_number(v)
+                new[f"a{slot}"] = n if n is not None else str(v).strip()
+            else:
+                new[f"a{slot}"] = clean_text(v)
+        cur = PE.current(p)
+        changed = {k: v for k, v in new.items() if not PE.same(cur.get(k), v)}
+        if not changed:
+            return {"ok": True, "changed": []}
+        async with con.transaction():
+            await PE.write_fields(con, pid, changed)
+            e = await con.fetchrow("SELECT vals, diff FROM product_edits WHERE product_id = $1", pid)
+            vals, diff = (_attrs_js(e["vals"]), _attrs_js(e["diff"])) if e else ({}, {})
+            vals.update(changed)
+            for k in changed:
+                diff.pop(k, None)
+            await con.execute(
+                """INSERT INTO product_edits (product_id, vals, diff, updated_by) VALUES ($1, $2::jsonb, $3::jsonb, $4)
+                   ON CONFLICT (product_id) DO UPDATE SET vals = EXCLUDED.vals, diff = EXCLUDED.diff,
+                   updated_by = EXCLUDED.updated_by, updated_at = now()""",
+                pid, json.dumps(vals, ensure_ascii=False, default=str), json.dumps(diff, ensure_ascii=False, default=str),
+                user.id)
+            try:                                   # brend / kategoriya o'zgarsa — ta'minotchi qoidasi ham
+                from suppliers import refresh
+                await refresh(con)
+            except Exception:  # noqa: BLE001
+                log.exception("Ta'minotchi qayta hisoblanmadi")
+    log.info("Tovar qo'lda o'zgartirildi: %s %s (user %s)", pid, list(changed), user.id)
+    return {"ok": True, "changed": list(changed)}
+
+
+class RevertReq(BaseModel):
+    field: str                    # name | category_id | brand | status | a<slot> | * (hammasi)
+
+
+@router.post("/prod/{pid}/revert")
+async def prod_revert(pid: int, req: RevertReq, request: Request, user: User = Depends(uploader)):
+    """Qo'lda kiritilganni bekor qilish: fayldagi qiymat (diff) yoziladi, maydon qo'lda o'zgartirilganlardan chiqadi."""
+    import product_edits as PE
+    async with request.app.state.pool.acquire() as con:
+        e = await con.fetchrow("SELECT vals, diff FROM product_edits WHERE product_id = $1", pid)
+        if not e:
+            raise HTTPException(404, "Bu tovarda qo'lda o'zgartirish yo'q")
+        vals, diff = _attrs_js(e["vals"]), _attrs_js(e["diff"])
+        fields = list(vals) if req.field == "*" else [req.field]
+        async with con.transaction():
+            back = {k: diff[k] for k in fields if k in diff}
+            if back:
+                await PE.write_fields(con, pid, back)
+            for k in fields:
+                vals.pop(k, None)
+                diff.pop(k, None)
+            if vals:
+                await con.execute("UPDATE product_edits SET vals = $2::jsonb, diff = $3::jsonb, updated_at = now() "
+                                  "WHERE product_id = $1", pid, json.dumps(vals, ensure_ascii=False, default=str),
+                                  json.dumps(diff, ensure_ascii=False, default=str))
+            else:
+                await con.execute("DELETE FROM product_edits WHERE product_id = $1", pid)
+    return {"ok": True, "restored": list(back)}

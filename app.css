@@ -744,3 +744,16 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .mxkk{margin-top:2px}.mxkk button.c{border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer}.mxkk .go{color:var(--accent);font-weight:600}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .mxzt6 .o,:root:not([data-theme="light"]) .mxzd .o,:root:not([data-theme="light"]) .mxox{color:#F5C66B}}
 :root[data-theme="dark"] .mxzt6 .o,:root[data-theme="dark"] .mxzd .o,:root[data-theme="dark"] .mxox{color:#F5C66B}
+/* yuklash bo'limlari: 4 ta — telefonga sig'adi */
+.upseg button{padding:7px 4px;font-size:12.5px;white-space:nowrap}
+/* bog'langanlar va ✏️ Tovarlar (024_edits.sql) */
+.bdarrow{font-size:12.5px;margin-top:3px;color:var(--ink)}.bdarrow b{font-weight:600}
+.bdchip{display:inline-block;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--card-2);color:var(--muted);margin:3px 4px 0 0}
+.bdchip.m{background:var(--accent-soft);color:var(--accent)}.bdchip.g{background:color-mix(in srgb,var(--good) 14%,var(--card));color:var(--good)}
+.bdchip.y{background:color-mix(in srgb,var(--s4) 22%,var(--card));color:#7a5200}
+.bdcmp{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12.5px}.bdcmp>span{background:var(--card-2);border-radius:10px;padding:7px 9px;display:flex;flex-direction:column;gap:2px}
+.bdcmp .old{text-decoration:line-through;color:var(--muted)}
+.edd{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;background:color-mix(in srgb,var(--s4) 16%,var(--card));border-radius:10px;padding:6px 9px;margin-top:4px}
+.edd button{flex:none;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:600 11.5px var(--font);padding:4px 9px}
+.pkin.edm{border-color:var(--accent)}
+.bdarrow b{display:inline}

@@ -323,9 +323,9 @@ async def load_map(pool, data: bytes, file_name: str | None, tg_user_id: int | N
             ok = [(m, p) for m, p in pairs if p in have]
             bad = sorted({(m, p) for m, p in pairs if p not in have})
             await con.executemany(
-                """INSERT INTO product_aliases (alias_key, product_id, created_by) VALUES ($1, $2, $3)
+                """INSERT INTO product_aliases (alias_key, product_id, created_by, src) VALUES ($1, $2, $3, 'map')
                    ON CONFLICT (alias_key) DO UPDATE SET product_id = EXCLUDED.product_id, created_by = EXCLUDED.created_by,
-                   created_at = now()""", [("am:" + m, p, tg_user_id) for m, p in ok])
+                   created_at = now(), src = 'map'""", [("am:" + m, p, tg_user_id) for m, p in ok])
             n = await rebind_ship(con)
         rep = {"upload_id": upload_id, "pairs": len(pairs), "ok": len(ok), "bad": bad[:15], "bad_n": len(bad), "rebound": n}
         await con.execute("UPDATE uploads SET status='done', finished_at=now(), rows_total=$2, rows_loaded=$3, report=$4 "

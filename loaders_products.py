@@ -199,6 +199,7 @@ class ProductsLoadReport:
     duplicates: list[dict]
     by_category: dict[str, int]
     waiting: list[str] = field(default_factory=list)   # yangi SKU, xususiyati to'liq emas — kutayotganda qoldi
+    kept_edits: dict = field(default_factory=dict)     # qo'lda o'zgartirilgan, fayldagidan farqli — saqlab qolindi
 
     def as_json(self) -> dict:
         return self.__dict__.copy()
@@ -433,6 +434,9 @@ async def _write(con: asyncpg.Connection, parsed: ProductsParseResult, upload_id
         # mas'ullar ro'yxati (yuklangan bo'lsa) yangi kategoriyalarga ham qo'llanadi
         from loaders_owners import apply_owner_list
         await apply_owner_list(con)
+        # Mini App'da qo'lda o'zgartirilgan maydonlar ustun (fayldagi farq — ✏️ Tovarlar'da)
+        from product_edits import apply_after_load
+        kept = await apply_after_load(con, upload_id)
 
     return ProductsLoadReport(
         upload_id=upload_id,
@@ -452,6 +456,7 @@ async def _write(con: asyncpg.Connection, parsed: ProductsParseResult, upload_id
         duplicates=parsed.duplicates,
         by_category=dict(sorted(by_cat.items(), key=lambda kv: -kv[1])),
         waiting=[f"{p.product_id} · {p.name} ({p.category})" for p in wait],
+        kept_edits=kept,
     )
 
 
@@ -469,6 +474,9 @@ def format_report(r: ProductsLoadReport, max_items: int = 15) -> str:
         f"Yangi: {r.inserted} · O'zgargan: {r.updated} · O'zgarmagan: {r.unchanged}",
         *([f"⏳ Xususiyati to'liq to'ldirilmagan yangi SKU — kutayotganda qoldi: <b>{len(r.waiting)}</b>"]
           if r.waiting else []),
+        *([f"✏️ Qo'lda o'zgartirilgan qiymatlar saqlab qolindi: <b>{r.kept_edits['products']}</b> tovar, "
+           f"{r.kept_edits['fields']} maydon faylda boshqacha — Mini App → ✏️ Tovarlar'da ko'rish / fayldagiga qaytarish"]
+          if r.kept_edits and r.kept_edits.get("products") else []),
         "",
         "<b>Kategoriyalar:</b>",
         *[f"  • {html.escape(c)}: {n}" for c, n in r.by_category.items()],
