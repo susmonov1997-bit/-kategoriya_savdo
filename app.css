@@ -758,3 +758,8 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .pkin.edm{border-color:var(--accent)}
 .bdarrow b{display:inline}
 .mxdc{display:flex;gap:8px;align-items:center;padding:10px 12px;font-size:13px}.mxdc .pkin{width:90px}.mxdc .pkin.bad{border-color:var(--bad)}
+/* Zakaz: «🚫 Matritsada yo'q» filtri */
+.tmkp button.c{border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer}.tmkp button.c:disabled{cursor:default}
+.tmkp .c.shnx.on{outline:2px solid var(--bad);outline-offset:-2px}
+.shnxbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;font-size:13px}
+.shnxbar button{flex:none;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:600 12px var(--font);padding:5px 10px}

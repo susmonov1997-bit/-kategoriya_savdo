@@ -234,3 +234,91 @@ async def transit(f: Filters, request: Request, user: User = Depends(current_use
             return await _transit(con, f, user)
     return await _M().cached(request, user, "ship_transit",
                              [_today(), f.model_dump(mode="json", exclude={"share_by", "cur", "date_from", "date_to", "compare"})], run)
+
+
+# ---------------------------------------------------------------------------
+# Zakaz Excel'i (hozircha: «🚫 Matritsada yo'q» — nx=1) — botga yuboriladi
+def _why(m: dict | None) -> str:
+    m = m or {}
+    k = m.get("k")
+    if k == "sim":
+        return f"Matritsada o'xshashi bor: {m.get('name')} (ID {m.get('id') or 'bog`lanmagan'}, {m.get('n')} filial) — shu tovar (ID) emas"
+    if k == "id":
+        return f"Matritsada shu nom boshqa ID bilan: {m.get('id')} ({m.get('n')} filial)"
+    if k == "pend":
+        return f"Matritsada bor ({m.get('n')} filial), ID bog'lanmagan" + (f" (Товар ИД {m['ext']})" if m.get("ext") else "")
+    if k == "other":
+        return f"Faqat boshqa omborlar filiallari matritsasida ({m.get('n')} filial)"
+    return "Shu ombor filiallari matritsasida bu ID ham, nomi ham yo'q"
+
+
+def orders_xlsx(d: dict, nx: bool) -> bytes:
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    B, H, F = Font(name="Arial", bold=True), PatternFill("solid", fgColor="DDE7F5"), Font(name="Arial")
+    today = date.fromisoformat(str(d["today"])[:10])
+    P, W, MX = d["prods"], d["whs"], d.get("mx") or {}
+    rows = [r for r in d["rows"] if not nx or r[9] == 0]
+
+    def where(r):
+        return W.get(str(r[2])) if r[2] else ("Filialga: " if r[3] else "Manzil noma'lum: ") + (r[4] or "—").capitalize()
+    out = []
+    for r in sorted(rows, key=lambda r: (str(where(r)), r[1], r[0])):
+        p = P.get(str(r[6])) or ["ID " + str(r[6]), "", ""]
+        out.append([where(r), r[0], r[1], (today - date.fromisoformat(r[1])).days, r[5], p[1], p[2], r[6], p[0],
+                    round(r[7]), round(r[8], 2)] + ([_why(MX.get(str(r[6])))] if nx else []))
+    head = ["Ombor", "Artel hujjati", "Sana", "Kun kutilmoqda", "Baza", "Kategoriya", "Brend", "Tovar ID", "Tovar",
+            "Dona", "$"] + (["Matritsada nega yo'q"] if nx else [])
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Matritsada yo'q" if nx else "Zakaz"
+    ws.append(head)
+    for c in ws[1]:
+        c.font, c.fill = B, H
+    for r in out:
+        ws.append(r)
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            c.font = F
+    for i, w in enumerate([18, 13, 11, 9, 8, 26, 12, 10, 46, 8, 11, 70][:len(head)], 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "A2"
+    if out:
+        ws.auto_filter.ref = ws.dimensions
+    wi = wb.create_sheet("Izoh")
+    for line in ["Artel'da «в работе» (hali jo'natilmagan) zakazlar" + (" — faqat matritsada yo'q tovarlar" if nx else ""),
+                 "Matritsada yo'q: tovar kategoriyasi matritsada bor, lekin shu ombor filiallarining birortasi matritsasida bu tovar (ID) yo'q.",
+                 f"Artel jo'natmalari fayli: {d.get('last')} gacha"]:
+        wi.append([line])
+    wi.column_dimensions["A"].width = 110
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.post("/orders_export")
+async def orders_export(f: Filters, request: Request, nx: int = 0, user: User = Depends(current_user)):
+    import config
+    from aiogram import Bot
+    from aiogram.types import BufferedInputFile
+    from fastapi import HTTPException
+    async with request.app.state.pool.acquire() as con:
+        d = await _orders(con, f, user)
+    n = sum(1 for r in d["rows"] if not nx or r[9] == 0)
+    if not n:
+        raise HTTPException(404, "Ro'yxat bo'sh")
+    if not config.BOT_TOKEN:
+        raise HTTPException(503, "Bot sozlanmagan")
+    fname = f"zakaz{'_matritsada_yoq' if nx else ''}_{_today():%d.%m.%Y}.xlsx"
+    bot = Bot(config.BOT_TOKEN)
+    try:
+        await bot.send_document(user.id, BufferedInputFile(orders_xlsx(d, bool(nx)), filename=fname),
+                                caption=("🚫 Matritsada yo'q tovarga zakazlar (Artel «в работе»)" if nx else "🛒 Artel zakazlari")
+                                + f": {n} qator")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
+    finally:
+        await bot.session.close()
+    return {"ok": True}

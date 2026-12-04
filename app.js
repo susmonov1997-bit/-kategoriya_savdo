@@ -2408,10 +2408,12 @@ async function tmZakaz(host) {
   if (TM.sec !== 'z') return;
   const d = SH.o;
   if (!d.has) return shNoData(host, "Ta'minotchiga zakazlar");
-  const P = d.prods, rows = d.rows, today = d.today;
+  const P = d.prods, all = d.rows, today = d.today;
+  if (SH.nx && !all.some(r => r[9] === 0)) SH.nx = false;
+  const rows = SH.nx ? all.filter(r => r[9] === 0) : all;      // «🚫 Matritsada yo'q» kartasi bosilgan
   const age = s => Math.round((Date.parse(today) - Date.parse(s)) / 864e5);
-  const T = rows.reduce((a, r) => ({usd: a.usd + r[8], qty: a.qty + r[7]}), {usd: 0, qty: 0});
-  const nm = rows.filter(r => r[9] === 0), NM = nm.reduce((a, r) => a + r[8], 0);
+  const T = all.reduce((a, r) => ({usd: a.usd + r[8], qty: a.qty + r[7]}), {usd: 0, qty: 0});
+  const nm = all.filter(r => r[9] === 0), NM = nm.reduce((a, r) => a + r[8], 0), nmN = new Set(nm.map(r => r[6] + ':' + r[2])).size;
   const where = r => (r[2] ? shWh(d, r[2]) : r[3] ? 'Filialga: ' + shCap(r[4]) : "Manzil noma'lum: " + shCap(r[4]));
   const grp = (key, name) => { const G = new Map(); for (const r of rows) { const k = key(r); const g = G.get(k) || {k, name: name(r), usd: 0, qty: 0, rows: []}; g.usd += r[8]; g.qty += r[7]; g.rows.push(r); G.set(k, g); } return [...G.values()]; };
   const prodRow = r => { const p = P[r[6]] || ['ID ' + r[6]];
@@ -2430,13 +2432,26 @@ async function tmZakaz(host) {
       + (SH.open.has(k) ? `<div class="tmsub">${SH.g === 'c' ? g.rows.slice().sort((a, b) => b[8] - a[8]).map(prodRow).join('') : docsOf(g, k)}</div>` : ''); }).join('');
   host.innerHTML = `${tmSeg()}
     <div class="hint">Artel'da «в работе» — buyurtma qilingan, hali jo'natilmagan. Fayl ${dm(d.last)} gacha.</div>
-    ${shKp([['Zakazda', usd(T.usd), `${nf0.format(T.qty)} dona · ${new Set(rows.map(r => r[0])).size} hujjat`], ["🚫 Matritsada yo'q", usd(NM), `${new Set(nm.map(r => r[6] + ':' + r[2])).size} tovar×ombor — signal`, nm.length > 0]])}
+    <div class="tmkp"><div class="c"><span>Zakazda</span><b>${usd(T.usd)}</b><span>${nf0.format(T.qty)} dona · ${new Set(all.map(r => r[0])).size} hujjat</span></div>
+      <button class="c shnx${SH.nx ? ' on' : ''}" id="shNx" ${nm.length ? '' : 'disabled'}><span class="${nm.length ? 'bad' : ''}">🚫 Matritsada yo'q</span><b class="${nm.length ? 'bad' : ''}">${usd(NM)}</b>
+        <span>${nmN} tovar×ombor · ${SH.nx ? "<span class='bad' style='font-weight:700'>✓ tanlangan</span>" : nm.length ? "ko'rish ›" : 'yo\'q 👍'}</span></button></div>
+    ${SH.nx ? `<div class="card shnxbar"><span>Faqat <b>matritsada yo'q</b> zakazlar ko'rsatilmoqda</span><button id="shNxOff">✕ Hammasi</button></div>` : ''}
     ${shUnb(d)}
     <div class="tmgrp"><span class="seg mini" id="shG">${[['w', 'Ombor'], ['c', 'Kategoriya'], ['d', 'Sana']].map(([k, l]) => `<button data-g="${k}" aria-pressed="${SH.g === k}">${l}</button>`).join('')}</span></div>
     ${rows.length ? `<div class="ablock">${tree}</div>` : `<div class="card"><div class="empty">Ochiq zakaz yo'q</div></div>`}
-    <div class="hint">⏳ uzoq — 7 kundan ortiq jo'natilmagan. 🚫 — shu ombor filiallarining birortasi matritsasida yo'q.</div>`;
+    ${SH.nx ? `<button class="btn mxzx" id="shNxX">⬇ Excel — botga yuborish (${nmN})</button>
+      <div class="hint">Excel: ombor, Artel hujjati, sana, necha kundan beri kutilmoqda, kategoriya, brend, tovar, dona, $ va matritsada nega yo'q (sabab).</div>` : ''}
+    <div class="hint">⏳ uzoq — 7 kundan ortiq jo'natilmagan. 🚫 — shu ombor filiallarining birortasi matritsasida yo'q${SH.nx ? '' : ' (kartani bossangiz — faqat shular)'}.</div>`;
   shWire(host, () => tmZakaz(host));
   host.querySelectorAll('#shG [data-g]').forEach(b => b.onclick = () => { SH.g = b.dataset.g; tmZakaz(host); });
+  const nxb = $('shNx'); if (nxb) nxb.onclick = () => { if (!nm.length) return; SH.nx = !SH.nx; SH.open.clear(); tmZakaz(host); };
+  const nxo = $('shNxOff'); if (nxo) nxo.onclick = () => { SH.nx = false; tmZakaz(host); };
+  const nxx = $('shNxX');
+  if (nxx) nxx.onclick = async () => {
+    const t0 = nxx.textContent; nxx.disabled = true; nxx.textContent = '⏳ Tayyorlanmoqda…';
+    try { await api('supply/ship/orders_export?nx=1', filters()); nxx.textContent = '✅ Botga yuborildi'; } catch (e) { nxx.textContent = '❌ ' + e.message; }
+    setTimeout(() => { nxx.disabled = false; nxx.textContent = t0; }, 4000);
+  };
 }
 // ---- Ta'minotchi: Guruhlar · Qoidalar · Reyting (022_suppliers.sql)
 const SUP = {sub: 'g', g: null, r: null, open: new Set(), bopen: new Set(), rf: 'all', blim: 30, seq: 0};
