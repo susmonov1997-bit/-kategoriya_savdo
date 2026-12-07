@@ -943,3 +943,9 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 #plCtl .mseg{padding:2px}#plCtl .mseg button{padding:3px 9px;font-size:12px}
 #plCtl .tchip{padding:4px 10px;font-size:12px}
 .plh{gap:10px}.plh .tx .v{font-size:22px}.plh .tx .p{font-size:12px;line-height:1.4}
+/* sarlavhadagi «ma'lumot … gacha» qatori — Ta'minot ro'yxatidagi .tmrow uslubi (padding, chiziq) bu yerga tushmasin */
+.ttlbox>.tmrow{padding:0;border:0;width:auto;font-size:inherit;gap:8px}
+/* Reja va Matritsa: sarlavha ostidagi tablar yuqoriroq (filtr qatori yo'q) */
+#paneReja,#paneMatritsa{margin-top:-8px}
+.ulseg button{padding-top:3px}
+#mxView button{padding-top:3px}
