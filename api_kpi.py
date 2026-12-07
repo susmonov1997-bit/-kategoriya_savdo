@@ -72,6 +72,23 @@ async def _dates(con, table: str, m0: date, m1: date) -> tuple[date | None, list
     return base, sorted(set(([base] if base else []) + ds))
 
 
+async def mx_known(con, cats: list[int]) -> set[int]:
+    """Matritsada (Google Sheet'da) qaysidir ko'rinishda bor tovarlar — «toza» nematritsadan chiqariladi:
+    filial nomi botga bog'lanmagan qatorlar ham, «ID» ustunidagi tovar ham, ID'siz qatorlar — nom bo'yicha ham
+    (matrix_hist faqat filial + tovar bog'langan qatorlarni saqlaydi, shuning uchun yolg'iz u yetmaydi)."""
+    from matrix_sync import loose_key
+    known = {r[0] for r in await con.fetch(
+        "SELECT product_id FROM matrix_rows WHERE product_id IS NOT NULL UNION SELECT product_ext FROM matrix_rows "
+        "WHERE product_ext IS NOT NULL")}
+    names = {loose_key(r[0]) for r in await con.fetch("SELECT DISTINCT product_name FROM matrix_rows WHERE product_id IS NULL")}
+    names.discard(None)
+    if names:
+        for r in await con.fetch("SELECT product_id, name FROM products WHERE category_id = ANY($1::int[])", cats):
+            if loose_key(r["name"]) in names:
+                known.add(r["product_id"])
+    return known
+
+
 async def month_values(con, m0: date, cats: list[int]) -> dict:
     """Oy uchun: timeline sanalari va {(kat, joy, metric): [qiymat har sanada]}; brendlar uchun tovar to'plamlari ham."""
     from api_matrix import _hist_ready, ensure_dsum
@@ -87,9 +104,10 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
                            cats, db, dw)
     S: dict = defaultdict(dict)                 # (kind, date, cat) → {pid: usd}
     Z: dict = defaultdict(set)                  # (kind, date, cat) → «toza» nematritsa tovarlar (hech bir matritsada yo'q)
+    known = await mx_known(con, cats)
     for r in rows:
         S[(r["kind"], r["snap_date"], r["category_id"])][r["product_id"]] = r["usd"]
-        if not r["inmx"]:
+        if not r["inmx"] and r["product_id"] not in known:
             Z[(r["kind"], r["snap_date"], r["category_id"])].add(r["product_id"])
     tl = sorted(set(db) | set(dw))
     start = min([d for d in (bb, bw) if d] or [m0])
@@ -453,3 +471,89 @@ async def kpi_facts(req: MonthReq, request: Request, user: User = Depends(curren
         rows.sort(key=lambda r: -(r["b_ox_usd"][1] or 0))
         return {"rows": rows, "dates": [mv["dates"][0], mv["dates"][-1]] if mv["dates"] else []}
     return await _M().cached(request, user, "kpi_facts", {"m": m0.isoformat()}, run)
+
+
+class FactXReq(MonthReq):
+    scope: Literal["b", "w", "a"] = "b"
+
+
+@router.post("/facts_export")
+async def kpi_facts_export(req: FactXReq, request: Request, user: User = Depends(current_user)):
+    """«Toza» nematritsa variantlari ro'yxati (oxirgi qoldiq sanasi) — raqamni tekshirish uchun: har SKU, qayerda, qancha."""
+    import config
+    from aiogram import Bot
+    from aiogram.types import BufferedInputFile
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    m0 = month_of(req.month)
+    async with request.app.state.pool.acquire() as con:
+        from api_matrix import _hist_ready
+        await _hist_ready(con)
+        ok = await _cats_ok(user)
+        cats = [r["id"] for r in await con.fetch(
+            "SELECT DISTINCT category_id id FROM matrix_hist WHERE ver = (SELECT max(ver) FROM matrix_hist)")]
+        cats = [c for c in cats if ok is None or c in ok]
+        mv = await month_values(con, m0, cats)
+        Z, db, dw, tl = mv["_Z"], mv["_db"], mv["_dw"], mv["_tl"]
+        if not tl:
+            raise HTTPException(404, "Qoldiq ma'lumoti yo'q")
+        d = tl[-1]
+        lb = max([x for x in db if x <= d] or [None]) if db else None
+        lw = max([x for x in dw if x <= d] or [None]) if dw else None
+        pids = set()
+        for c in cats:
+            if req.scope in ("b", "a") and lb:
+                pids |= Z.get(("b", lb, c), set())
+            if req.scope in ("w", "a") and lw:
+                pids |= Z.get(("w", lw, c), set())
+        pl = list(pids)
+        info = {r["product_id"]: r for r in await con.fetch(
+            """SELECT p.product_id, p.name, p.brand, c.name cat FROM products p JOIN categories c ON c.id = p.category_id
+               WHERE p.product_id = ANY($1::bigint[])""", pl)}
+        br = {r["product_id"]: r for r in await con.fetch(
+            """SELECT s.product_id, sum(s.qty)::float8 q, count(DISTINCT s.branch_id) n,
+                      string_agg(b.name || ' ' || round(s.qty)::text, ', ' ORDER BY s.qty DESC) w
+               FROM stock_branch s JOIN branches b ON b.id = s.branch_id
+               WHERE s.snap_date = $1 AND s.qty > 0 AND s.product_id = ANY($2::bigint[]) GROUP BY 1""", lb, pl)} if lb else {}
+        wh = {r["product_id"]: r for r in await con.fetch(
+            """SELECT s.product_id, sum(s.qty)::float8 q, string_agg(w.name || ' ' || round(s.qty)::text, ', ') w
+               FROM stock_wh s JOIN warehouses w ON w.id = s.warehouse_id
+               WHERE s.snap_date = $1 AND s.qty > 0 AND s.product_id = ANY($2::bigint[]) GROUP BY 1""", lw, pl)} if lw else {}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Toza nematritsa"
+    ws.append(["Kategoriya", "Brend", "Tovar ID", "Tovar", "Filiallarda, dona", "Filiallar soni", "Omborlarda, dona",
+               "Filiallar (dona)", "Omborlar (dona)"])
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F6E43")
+    rows = sorted(pl, key=lambda p: (info[p]["cat"] if p in info else "", info[p]["brand"] if p in info else "", p))
+    for p in rows:
+        i, b, w = info.get(p), br.get(p), wh.get(p)
+        ws.append([i["cat"] if i else "", i["brand"] if i else "", p, i["name"] if i else "",
+                   round(b["q"]) if b else None, b["n"] if b else None, round(w["q"]) if w else None,
+                   (b["w"] or "")[:1000] if b else "", (w["w"] or "") if w else ""])
+    for k, wd in enumerate([18, 12, 10, 45, 10, 9, 10, 60, 40], 1):
+        ws.column_dimensions[get_column_letter(k)].width = wd
+    ws.freeze_panes = "E2"
+    ws.auto_filter.ref = ws.dimensions
+    hs = wb.create_sheet("Izoh")
+    for line in (f"Sana: filial qoldig'i {lb or '—'}, ombor qoldig'i {lw or '—'}. Joy: {SCOPES[req.scope]}.",
+                 "«Toza» nematritsa — qoldig'i bor, lekin Google Sheet matritsasida hech qaysi filial uchun yo'q tovar:",
+                 "ID bo'yicha ham, «ID» ustuni bo'yicha ham, nomi bo'yicha ham (filial nomi botga bog'lanmagan qatorlar ham hisobga olinadi).",
+                 "Har qator — bitta SKU (rang/variant bo'yicha alohida ID bo'lsa, alohida sanaladi)."):
+        hs.append([line])
+    hs.column_dimensions["A"].width = 120
+    buf = io.BytesIO()
+    wb.save(buf)
+    if not config.BOT_TOKEN:
+        raise HTTPException(503, "Bot sozlanmagan")
+    bot = Bot(config.BOT_TOKEN)
+    try:
+        await bot.send_document(user.id, BufferedInputFile(buf.getvalue(), filename=f"Toza_nematritsa_{SCOPES[req.scope].replace(' ', '')}_{d:%d.%m}.xlsx"),
+                                caption=f"🧩 Toza nematritsa variantlari — {len(pl)} ta SKU ({SCOPES[req.scope]})")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
+    finally:
+        await bot.session.close()
+    return {"ok": True, "n": len(pl)}

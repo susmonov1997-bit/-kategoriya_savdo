@@ -3946,6 +3946,9 @@ async function renderKpi(force) {
   host.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { KP.item = {id: +b.dataset.k, data: null}; renderKpi(); window.scrollTo(0, 0); });
   const a = $('kpAdd'); if (a) a.onclick = () => kpForm(null);
   host.querySelectorAll('[data-fsc]').forEach(b => b.onclick = () => { KP.fsc = b.dataset.fsc; renderKpi(); });
+  const fx = $('kpFx'); if (fx) fx.onclick = async () => { const t = fx.textContent; fx.disabled = true; fx.textContent = 'Tayyorlanmoqda…';
+    try { const r = await api('kpi/facts_export', {month: KP.month, scope: KP.fsc || 'b'}); fx.textContent = `✅ Botga yuborildi (${r.n} SKU)`; } catch (e) { fx.textContent = '❌ ' + e.message; }
+    setTimeout(() => { fx.textContent = t; fx.disabled = false; }, 4000); };
   if (adm) host.querySelectorAll('[data-fc]').forEach(b => b.onclick = () => kpForm({category_id: +b.dataset.fc, scope: KP.fsc || 'b'}));
   const c = $('kpCopy'); if (c) c.onclick = async () => { c.disabled = true; try { await api('kpi/copy', {month: KP.month}); KP.data = null; renderKpi(); } catch (e) { c.textContent = '❌ ' + e.message; } };
   const x = $('kpXl'); if (x) x.onclick = async () => { const t = x.textContent; x.disabled = true; x.textContent = 'Tayyorlanmoqda…';
@@ -3964,6 +3967,7 @@ function kpFacts(its) {
     <div class="kc kf"><div class="tb h"><span>Kategoriya</span><span>Nematritsa $</span><span>Toza variant</span></div>
     ${f.rows.map(r => `<button class="tb" data-fc="${r.id}"><span><b>${esc(r.name)}</b></span>${cell(r, 'ox_usd')}${cell(r, 'ox_sku')}</button>`).join('')}
     <div class="tb t"><span><b>Jami</b></span><span><b>${usd(tot('ox_usd')[1])}</b>${dl('ox_usd', tot('ox_usd'))}</span><span><b>${nf0.format(tot('ox_sku')[1])}</b>${dl('ox_sku', tot('ox_sku'))}</span></div></div>
+    <button class="btn ghost" id="kpFx">⬇ Toza variantlar ro'yxati — Excel (${sc === 'a' ? 'jami' : KP_SC[sc].toLowerCase()})</button>
     <div class="hint">${f.dates && f.dates.length ? `${dm(f.dates[0])} → ${dm(f.dates[1])}: ▼ yashil — kamaygan, ▲ qizil — ko'paygan. ` : ''}Nematritsa $ — joy matritsasida yo'q tovar qoldig'i. Toza variant — hech bir filial matritsasida yo'q turli SKU'lar (jami qatorida kategoriyalar yig'indisi). 🎯 — shu ko'rsatkichga KPI qo'yilgan.${META.is_admin ? ' Kategoriyani bossangiz — KPI qo\'shish formasi.' : ''}</div>`;
 }
 function kpNav(d) {
