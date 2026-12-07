@@ -1,7 +1,8 @@
 """KPI (Reja → 🎯 KPI) — oylik maqsadlar kategoriya kesimida (025_kpi.sql).
 
 Ko'rsatkichlar (har kungi qoldiq fayllaridan avtomatik, Matritsa → Nematritsa bilan bir xil ta'rif):
-  ox_usd — nematritsa qoldiq, $        ox_sku — nematritsa variant (turli SKU) soni
+  ox_usd — nematritsa qoldiq, $        ox_sku — «toza» nematritsa variant soni: qoldig'i bor, lekin HECH BIR filial matritsasida yo'q turli SKU'lar
+           (boshqa filial matritsasida bor tovar — noto'g'ri joyda tursa ham — sanalmaydi; 026_kpi_toza.sql)
 Joy: b — filiallar (asosiy), w — omborlar, a — filial + ombor (SKU — ikkalasidagi turli tovarlar birlashmasi).
 Boshlang'ich qiymat — oyning 1-sanasigacha (yoki o'sha kuni) eng so'nggi qoldiq; bo'lmasa — oydagi birinchi qoldiq.
 Maqsad: value — oy oxiridagi qiymat; pct — boshlang'ichdan % kamayish.
@@ -30,7 +31,7 @@ from api_auth import User, allowed_categories, current_user
 
 router = APIRouter(prefix="/api/kpi")
 
-METRICS = {"ox_usd": "Nematritsa qoldiq, $", "ox_sku": "Nematritsa variant (SKU) soni"}
+METRICS = {"ox_usd": "Nematritsa qoldiq, $", "ox_sku": "Toza nematritsa variant soni"}
 SCOPES = {"b": "Filiallar", "w": "Omborlar", "a": "Filial + ombor"}
 GOALS = {"value": "Oy oxiridagi qiymat", "pct": "% kamayish"}
 
@@ -80,13 +81,16 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
     bw, dw = await _dates(con, "stock_wh", m0, m1)
     await ensure_dsum(con, "p", db)
     await ensure_dsum(con, "q", dw)
-    rows = await con.fetch("""SELECT o.kind, o.snap_date, o.category_id, o.product_id, o.usd
+    rows = await con.fetch("""SELECT o.kind, o.snap_date, o.category_id, o.product_id, o.usd, COALESCE(o.inmx, false) inmx
                               FROM mx_osku o WHERE o.category_id = ANY($1::int[])
                                 AND ((o.kind = 'b' AND o.snap_date = ANY($2::date[])) OR (o.kind = 'w' AND o.snap_date = ANY($3::date[])))""",
                            cats, db, dw)
     S: dict = defaultdict(dict)                 # (kind, date, cat) → {pid: usd}
+    Z: dict = defaultdict(set)                  # (kind, date, cat) → «toza» nematritsa tovarlar (hech bir matritsada yo'q)
     for r in rows:
         S[(r["kind"], r["snap_date"], r["category_id"])][r["product_id"]] = r["usd"]
+        if not r["inmx"]:
+            Z[(r["kind"], r["snap_date"], r["category_id"])].add(r["product_id"])
     tl = sorted(set(db) | set(dw))
     start = min([d for d in (bb, bw) if d] or [m0])
     tl = [d for d in tl if d >= start]
@@ -103,10 +107,12 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
                 pb = S.get(("b", at(db, d), c), {}) if sc in ("b", "a") else {}
                 pw = S.get(("w", at(dw, d), c), {}) if sc in ("w", "a") else {}
                 usd.append(sum(pb.values()) + sum(pw.values()))
-                sku.append(len(set(pb) | set(pw)))
+                zb = Z.get(("b", at(db, d), c), set()) if sc in ("b", "a") else set()
+                zw = Z.get(("w", at(dw, d), c), set()) if sc in ("w", "a") else set()
+                sku.append(len(zb | zw))
             out["vals"][(c, sc, "ox_usd")] = usd
             out["vals"][(c, sc, "ox_sku")] = sku
-    out["_S"], out["_db"], out["_dw"], out["_tl"] = S, db, dw, tl
+    out["_S"], out["_Z"], out["_db"], out["_dw"], out["_tl"] = S, Z, db, dw, tl
     return out
 
 
@@ -198,7 +204,7 @@ async def kpi_item(req: ItemReq, request: Request, user: User = Depends(current_
             m0 = it["month"]
             mv = await month_values(con, m0, [it["category_id"]])
             ev = evaluate(it, mv, m0)
-            S, db, dw, tl = mv["_S"], mv["_db"], mv["_dw"], mv["_tl"]
+            S, Z, db, dw, tl = mv["_S"], mv["_Z"], mv["_db"], mv["_dw"], mv["_tl"]
             brands = []
             if tl:
                 def at(dates, d):
@@ -213,7 +219,12 @@ async def kpi_item(req: ItemReq, request: Request, user: User = Depends(current_
                         for k, v in x.items():
                             m[k] += v
                     return m
+                def zset(d):
+                    zb = Z.get(("b", at(db, d), it["category_id"]), set()) if it["scope"] in ("b", "a") else set()
+                    zw = Z.get(("w", at(dw, d), it["category_id"]), set()) if it["scope"] in ("w", "a") else set()
+                    return zb | zw
                 p0, p1 = pset(tl[0]), pset(tl[-1])
+                z0, z1 = zset(tl[0]), zset(tl[-1])
                 pids = list(set(p0) | set(p1))
                 br = {x["product_id"]: x["brand"] for x in await con.fetch(
                     "SELECT product_id, COALESCE(brand, '—') brand FROM products WHERE product_id = ANY($1::bigint[])", pids)}
@@ -221,13 +232,14 @@ async def kpi_item(req: ItemReq, request: Request, user: User = Depends(current_
                 for k, v in p0.items():
                     a = agg[br.get(k, "—")]
                     a[0] += v
-                    a[2] += 1
+                    a[2] += k in z0
                 for k, v in p1.items():
                     a = agg[br.get(k, "—")]
                     a[1] += v
-                    a[3] += 1
+                    a[3] += k in z1
                 key = 1 if it["metric"] == "ox_usd" else 3
-                brands = sorted(({"brand": b, "usd0": a[0], "usd1": a[1], "sku0": a[2], "sku1": a[3]} for b, a in agg.items()),
+                brands = sorted(({"brand": b, "usd0": a[0], "usd1": a[1], "sku0": a[2], "sku1": a[3]} for b, a in agg.items()
+                                 if key == 1 or a[2] or a[3]),
                                 key=lambda x: -(x["usd1"] if key == 1 else x["sku1"]))[:15]
             v = mv["vals"].get((it["category_id"], it["scope"], it["metric"])) or []
             by = await con.fetchval("SELECT COALESCE(NULLIF(trim(concat(first_name, ' ', last_name)), ''), username) FROM users WHERE tg_id = $1",
@@ -353,7 +365,7 @@ def build_xlsx(m0: date, items: list[dict], cats: list[dict]) -> bytes:
         dv.add(f"B2:B{n}")
     hs = wb.create_sheet("Izoh")
     for line in ("Har qator — bitta KPI. Oy: 2026-12 ko'rinishida.",
-                 "Ko'rsatkich: «Nematritsa qoldiq, $» yoki «Nematritsa variant (SKU) soni».",
+                 "Ko'rsatkich: «Nematritsa qoldiq, $» yoki «Toza nematritsa variant soni» (hech bir filial matritsasida yo'q SKU'lar).",
                  "Joy: Filiallar (asosiy) · Omborlar · Filial + ombor.",
                  "Maqsad turi: «Oy oxiridagi qiymat» — Maqsad ustunida qiymat ($ yoki dona); «% kamayish» — foiz (20 → −20%).",
                  "Kulrang ustunlar (Boshlang'ich, Joriy, Maqsad qiymati, Holat) — faqat ma'lumot uchun, yuklashda o'qilmaydi.",

@@ -1126,9 +1126,10 @@ GROUP BY 2, 3, 4""", d, ver)
             rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to", d) or 0)
             if ver is not None and kind == "p":
                 await con.execute("""
-INSERT INTO mx_osku (kind, snap_date, category_id, product_id, qty, usd)
+INSERT INTO mx_osku (kind, snap_date, category_id, product_id, qty, usd, inmx)
 SELECT 'b', $1, p.category_id, s.product_id, sum(s.qty),
-       COALESCE(sum(COALESCE(s.cost_uzs, 0)) / NULLIF($3::float8, 0), 0)
+       COALESCE(sum(COALESCE(s.cost_uzs, 0)) / NULLIF($3::float8, 0), 0),
+       EXISTS (SELECT 1 FROM matrix_hist h2 WHERE h2.ver = $2 AND h2.product_id = s.product_id)
 FROM stock_branch s JOIN products p USING (product_id)
 WHERE s.snap_date = $1 AND s.qty > 0
   AND p.category_id IN (SELECT DISTINCT category_id FROM matrix_hist WHERE ver = $2)
@@ -1139,10 +1140,11 @@ GROUP BY 3, 4""", d, ver, rate)
                 await con.execute(f"""
 WITH wmx AS MATERIALIZED (SELECT DISTINCT b.warehouse_id, h.product_id FROM matrix_hist h
          JOIN branches b ON b.id = h.branch_id WHERE h.ver = $2 AND b.warehouse_id IS NOT NULL)
-INSERT INTO mx_osku (kind, snap_date, category_id, product_id, qty, usd)
+INSERT INTO mx_osku (kind, snap_date, category_id, product_id, qty, usd, inmx)
 SELECT 'w', $1, p.category_id, s.product_id, sum(s.qty),
        COALESCE(sum(CASE WHEN s.value_usd / s.qty > {USD_MAX_UNIT} THEN s.value_usd / NULLIF($3::float8, 0)
-                         ELSE s.value_usd END), 0)
+                         ELSE s.value_usd END), 0),
+       EXISTS (SELECT 1 FROM matrix_hist h2 WHERE h2.ver = $2 AND h2.product_id = s.product_id)
 FROM stock_wh s JOIN products p USING (product_id)
 WHERE s.snap_date = $1 AND s.qty > 0
   AND p.category_id IN (SELECT DISTINCT category_id FROM matrix_hist WHERE ver = $2)

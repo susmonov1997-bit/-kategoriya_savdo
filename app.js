@@ -3842,7 +3842,7 @@ async function renderMxBranch(host) {
 const KP = {fsc: 'b', facts: null, view: (() => { try { return localStorage.getItem('rjView') === 'kpi' ? 'kpi' : 'plan'; } catch (e) { return 'plan'; } })(),
             month: null, data: null, item: null, seq: 0};
 const KP_ST = {on: ['g', "yo'lda"], behind: ['r', 'orqada'], up: ['r', "o'smoqda ▲"], ok: ['g', 'bajarildi ✓'], fail: ['r', 'bajarilmadi'], nodata: ['n', "ma'lumot yo'q"]};
-const KP_MET = {ox_usd: 'Nematritsa qoldiq, $', ox_sku: 'Nematritsa variant (SKU) soni'};
+const KP_MET = {ox_usd: 'Nematritsa qoldiq, $', ox_sku: 'Toza nematritsa variant soni'};
 const KP_SC = {b: 'Filiallar', w: 'Omborlar', a: 'Filial + ombor'};
 const KP_MON = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
 const kpMonName = m => { const [y, mm] = m.split('-').map(Number); return `${KP_MON[mm - 1]} ${y}`; };
@@ -3893,7 +3893,7 @@ async function renderKpi(force) {
     ${adm ? `<div class="kadd"><button class="p" id="kpAdd">＋ KPI qo'shish</button>${d.prev_n ? `<button id="kpCopy">⧉ O'tgan oydan (${d.prev_n})</button>` : ''}<button id="kpXl">⬇ Excel</button></div>`
       : (its.length ? `<div class="kadd"><button id="kpXl">⬇ Excel</button></div>` : '')}
     ${kpFacts(its)}
-    <p class="foot">Chiziq — boshlang'ich qiymatdan maqsadgacha bajarilgan qismi; qora belgi — bugungacha bo'lishi kerak bo'lgan joy (oy boshidan maqsadgacha to'g'ri chiziq). Qiymatlar har kungi qoldiq fayllaridan, Matritsa → Nematritsa bilan bir xil ta'rif: filialda — filial matritsasida yo'q tovar, omborda — uning birorta filiali matritsasida ham yo'q tovar. Variant soni — turli SKU'lar soni.${adm ? ' Excel — shu oy KPI\'lari; o\'zgartirib, botga yoki «📥» ga qayta yuklasangiz, fayldagi oy(lar) KPI\'lari almashtiriladi.' : ''}</p>`;
+    <p class="foot">Chiziq — boshlang'ich qiymatdan maqsadgacha bajarilgan qismi; qora belgi — bugungacha bo'lishi kerak bo'lgan joy (oy boshidan maqsadgacha to'g'ri chiziq). Qiymatlar har kungi qoldiq fayllaridan, Matritsa → Nematritsa bilan bir xil ta'rif: filialda — filial matritsasida yo'q tovar, omborda — uning birorta filiali matritsasida ham yo'q tovar. Toza variant — qoldig'i bor, lekin hech bir filial matritsasida yo'q turli SKU'lar (boshqa filial matritsasida bor tovar sanalmaydi).${adm ? ' Excel — shu oy KPI\'lari; o\'zgartirib, botga yoki «📥» ga qayta yuklasangiz, fayldagi oy(lar) KPI\'lari almashtiriladi.' : ''}</p>`;
   kpNavWire(host);
   host.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { KP.item = {id: +b.dataset.k, data: null}; renderKpi(); window.scrollTo(0, 0); });
   const a = $('kpAdd'); if (a) a.onclick = () => kpForm(null);
@@ -3913,10 +3913,10 @@ function kpFacts(its) {
   const cell = (r, m) => { const v = r[sc + '_' + m]; return `<span><b>${has.has(r.id + '|' + m + '|' + sc) ? '🎯 ' : ''}${kpV(m, v[1])}</b>${dl(m, v)}</span>`; };
   const tot = m => [0, 1].map(i => f.rows.reduce((t, r) => t + (r[sc + '_' + m][i] || 0), 0));
   return `<div class="sec"><h2>📊 Hozirgi holat</h2><span class="gsw">${Object.entries(KP_SC).map(([k, l]) => `<button data-fsc="${k}" aria-pressed="${sc === k}">${k === 'a' ? 'Jami' : l}</button>`).join('')}</span></div>
-    <div class="kc kf"><div class="tb h"><span>Kategoriya</span><span>Nematritsa $</span><span>Variant</span></div>
+    <div class="kc kf"><div class="tb h"><span>Kategoriya</span><span>Nematritsa $</span><span>Toza variant</span></div>
     ${f.rows.map(r => `<button class="tb" data-fc="${r.id}"><span><b>${esc(r.name)}</b></span>${cell(r, 'ox_usd')}${cell(r, 'ox_sku')}</button>`).join('')}
     <div class="tb t"><span><b>Jami</b></span><span><b>${usd(tot('ox_usd')[1])}</b>${dl('ox_usd', tot('ox_usd'))}</span><span><b>${nf0.format(tot('ox_sku')[1])}</b>${dl('ox_sku', tot('ox_sku'))}</span></div></div>
-    <div class="hint">${f.dates && f.dates.length ? `${dm(f.dates[0])} → ${dm(f.dates[1])}: ▼ yashil — kamaygan, ▲ qizil — ko'paygan. ` : ''}Variant — turli SKU soni (jami qatorida kategoriyalar yig'indisi). 🎯 — shu ko'rsatkichga KPI qo'yilgan.${META.is_admin ? ' Kategoriyani bossangiz — KPI qo\'shish formasi.' : ''}</div>`;
+    <div class="hint">${f.dates && f.dates.length ? `${dm(f.dates[0])} → ${dm(f.dates[1])}: ▼ yashil — kamaygan, ▲ qizil — ko'paygan. ` : ''}Nematritsa $ — joy matritsasida yo'q tovar qoldig'i. Toza variant — hech bir filial matritsasida yo'q turli SKU'lar (jami qatorida kategoriyalar yig'indisi). 🎯 — shu ko'rsatkichga KPI qo'yilgan.${META.is_admin ? ' Kategoriyani bossangiz — KPI qo\'shish formasi.' : ''}</div>`;
 }
 function kpNav(d) {
   const s = d && d.snap ? `qoldiq ${[d.snap.b && 'filial ' + dm(d.snap.b), d.snap.w && 'ombor ' + dm(d.snap.w)].filter(Boolean).join(' · ')}` : '';
@@ -3981,7 +3981,7 @@ function kpForm(x) {
   const pill = (name, opts) => `<span class="kpills" data-f="${name}">${opts.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${String(F[name]) === k}">${l}</button>`).join('')}</span>`;
   const host = openSheetBox(`${x && x.id ? '✏️ KPI' : '＋ Yangi KPI'} · ${kpMonName(KP.month)}`, `<div class="kfm">
     <label>Kategoriya<select id="kfCat" class="pkin">${cats.map(c => `<option value="${c.id}" ${c.id === F.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-    <label>Ko'rsatkich${pill('metric', [['ox_usd', 'Nematritsa qoldiq, $'], ['ox_sku', 'Nematritsa variant soni']])}</label>
+    <label>Ko'rsatkich${pill('metric', [['ox_usd', 'Nematritsa qoldiq, $'], ['ox_sku', 'Toza nematritsa variant soni']])}</label>
     <label>Joy${pill('scope', [['b', 'Filiallar'], ['w', 'Omborlar'], ['a', 'Filial + ombor']])}</label>
     <label>Maqsad turi${pill('goal_type', [['value', 'Oy oxiridagi qiymat'], ['pct', '% kamayish']])}</label>
     <div class="two"><label><span id="kfGl">Maqsad</span><input id="kfGoal" class="pkin" inputmode="decimal" value="${F.goal === '' ? '' : F.goal}"></label>
