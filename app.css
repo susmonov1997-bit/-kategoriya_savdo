@@ -934,3 +934,12 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .kf .tb.t{background:var(--card-2);margin:0 -12px -11px;padding:8px 12px;border-radius:0 0 14px 14px}
 .kf small{font-size:10.5px}.kf .gd{color:var(--good)}.kf .bd{color:var(--bad)}
 .kf .tb.t{width:auto}
+/* Reja tabi — ixcham */
+#paneReja{gap:8px}
+.ulseg button{padding:6px 4px 7px;font-size:13px}
+.ulseg button:focus,.ulseg button:focus-visible{outline:none;box-shadow:none}
+#plCtl{gap:6px;row-gap:6px}
+#plCtl select{font-size:12px;padding:4px 8px}
+#plCtl .mseg{padding:2px}#plCtl .mseg button{padding:3px 9px;font-size:12px}
+#plCtl .tchip{padding:4px 10px;font-size:12px}
+.plh{gap:10px}.plh .tx .v{font-size:22px}.plh .tx .p{font-size:12px;line-height:1.4}

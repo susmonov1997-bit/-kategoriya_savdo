@@ -1418,7 +1418,7 @@ function renderPlan() {
   };
   const head = `<div class="card"><div class="sh"><span class="label">${esc(periodLabel())} · ${esc(gnames.join(' + '))} · ${isG ? 'gross marja' : 'savdo'}</span>
       ${T.expPct != null && mode !== 'ytd' ? `<span class="pill warn">kutilgan ${pct(T.expPct)}</span>` : ''}</div>
-    <div class="plh">${ring(T.pct, 88, mode === 'year' ? 'yillikdan' : 'bajarildi')}
+    <div class="plh">${ring(T.pct, 72, mode === 'year' ? 'yillikdan' : 'bajarildi')}
       <div class="tx"><span class="v">${money(T.fact)}</span>
         <span class="p">${mode === 'year' ? `yillik reja <b>${money(T.full)}</b> · davrgacha ${money(T.per)}` : `${perWord} <b>${money(T.per)}</b> · ${fullWord} ${money(T.full)}`}</span>
         ${T.forecast != null ? `<span class="p">prognoz <b>${money(T.forecast)}</b>${T.full ? ` (${pct(T.forecast / T.full * 100)})` : ''}</span>` : ''}
