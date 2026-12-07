@@ -871,3 +871,12 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .qhl{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10.5px;color:var(--muted)}
 .qhl i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .qhl span:last-child{margin-left:auto}
+
+/* Matritsa: chiziqli tablar, Filial/Mini — sana qatorining o'ngida */
+#mxView{background:transparent;box-shadow:none;padding:0;border-radius:0;border-bottom:1px solid var(--line);gap:0}
+#mxView button{background:transparent;color:var(--muted);border-radius:0;padding:8px 4px 9px;font-size:13.5px;border-bottom:2.5px solid transparent;margin-bottom:-1px}
+#mxView button[aria-pressed="true"]{background:transparent;color:var(--accent);border-bottom-color:var(--accent)}
+.mxhr{display:flex;align-items:center;justify-content:space-between;gap:8px}.mxhr .hint{flex:1;min-width:0}
+.gsw,#mxSeg.gsw{display:inline-flex;width:auto;gap:2px;background:var(--card);box-shadow:var(--shadow);border-radius:999px;padding:2px;flex:0 0 auto}
+.gsw button,#mxSeg.gsw button{flex:0 0 auto;border:0;background:none;border-radius:999px;padding:3px 9px;font:600 11.5px var(--font);color:var(--muted);white-space:nowrap}
+.gsw button[aria-pressed="true"],#mxSeg.gsw button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}

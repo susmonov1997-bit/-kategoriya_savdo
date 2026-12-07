@@ -3733,9 +3733,8 @@ async function renderMxList(host) {
     }).join('');
   };
   host.innerHTML = `${mxViewSeg()}
-    ${two ? `<div class="seg" id="mxSeg" role="group" aria-label="Filial turi">
-      <button data-g="f" aria-pressed="${MX.g === 'f'}">Filial · ${KB.f.branches}</button><button data-g="m" aria-pressed="${MX.g === 'm'}">Mini do'kon · ${KB.m.branches}</button></div>` : ''}
-    <div class="hint">matritsa ${mxDt(d.sync.at)} · qoldiq ${dm(d.snap.b)}${!vit && d.prev ? ` · ▲▼ — ${dm(d.prev)} ga nisbatan` : ''}${MX.cat ? ` · <b>${esc(catName[MX.cat])}</b>` : ''}</div>
+    <div class="mxhr"><div class="hint">matritsa ${mxDt(d.sync.at)} · qoldiq ${dm(d.snap.b)}${!vit && d.prev ? ` · ▲▼ — ${dm(d.prev)} ga nisbatan` : ''}${MX.cat ? ` · <b>${esc(catName[MX.cat])}</b>` : ''}</div>
+    ${two ? `<span class="gsw" id="mxSeg" role="group" aria-label="Filial turi"><button data-g="f" aria-pressed="${MX.g === 'f'}">🏪 Filial ${KB.f.branches}</button><button data-g="m" aria-pressed="${MX.g === 'm'}">Mini ${KB.m.branches}</button></span>` : ''}</div>
     <div class="kpis mxk">${kpis}</div>
     ${vit ? '' : '<section class="card dyn mxdaily" id="mxDaily"></section>'}
     ${!vit && ub && (ub.branches || ub.skus) ? `<div class="mxwarn">Bog'lanmagan: ${ub.branches ? `<b>${ub.branches}</b> filial` : ''}${ub.branches && ub.skus ? ' · ' : ''}${ub.skus ? `<b>${ub.skus}</b> SKU` : ''} — botda ${ub.branches ? '/yangi (filial)' : ''}${ub.branches && ub.skus ? ', ' : ''}${ub.skus ? "/matritsa → «⬇ Bog'lanish Excel»" : ''}</div>` : ''}
