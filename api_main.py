@@ -788,6 +788,8 @@ from api_stock import router as stock_router  # noqa: E402
 app.include_router(stock_router)
 from api_stock2 import router as stock2_router  # noqa: E402
 app.include_router(stock2_router)
+from api_kpi import router as kpi_router  # noqa: E402
+app.include_router(kpi_router)
 from api_matrix import router as matrix_router  # noqa: E402
 app.include_router(matrix_router)
 from api_pending import router as pending_router  # noqa: E402

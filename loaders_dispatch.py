@@ -26,7 +26,7 @@ KIND_NAMES = {"products": "Tovar spravochnigi", "branches": "Filial spravochnigi
               "bonus": "Qo'shimcha daromad %", "owners": "Mas'ullar ro'yxati",
               "plan": "Savdo rejasi", "stock_branch": "Filial qoldig'i", "stock_wh": "Ombor qoldig'i",
               "receipts": "Omborga kirim", "sup_rules": "Ta'minotchi qoidalari",
-              "ship": "Artel jo'natmalari", "ship_map": "Artel kodi ↔ Товар ид"}
+              "ship": "Artel jo'natmalari", "ship_map": "Artel kodi ↔ Товар ид", "kpi": "KPI"}
 
 
 def detect_kind(data: bytes) -> str | None:
@@ -34,7 +34,10 @@ def detect_kind(data: bytes) -> str | None:
         rows = read_headers(data)
     except Exception:  # noqa: BLE001
         return None
+    import loaders_kpi
     for h in rows:
+        if loaders_kpi.is_kpi_file(h):
+            return "kpi"
         if {"Kategoriya ID", "Brend"} <= set(h) and any("minotchi" in x for x in h):
             return "sup_rules"
         if ship.is_ship_file(h):
@@ -148,6 +151,10 @@ async def _load_any_ex(pool, data: bytes, file_name: str | None, tg_user_id: int
         import loaders_suprules
         r = await loaders_suprules.load_rules(pool, data, file_name, tg_user_id)
         return kind, loaders_suprules.format_report(r), r["upload_id"]
+    if kind == "kpi":
+        import loaders_kpi
+        r = await loaders_kpi.load_kpi(pool, data, file_name, tg_user_id)
+        return kind, loaders_kpi.format_report(r), r["upload_id"]
     if kind == "owners":
         r = await owners.load_owners(pool, data, file_name, tg_user_id)
         return kind, owners.format_report(r), r.upload_id
@@ -169,7 +176,8 @@ async def _load_any_ex(pool, data: bytes, file_name: str | None, tg_user_id: int
         "• Omborga kirim: Таъминотчи, Омбор, Товар, Миқдори, Кабул вақти (+ Буюртма коди, Товар коди, Кирим нархи, Валюта)\n"
         "• Qo'shimcha daromad: Категория, Бренд, Қўшимча даромад %\n"
         "• Mas'ullar ro'yxati: Группа, Категория, Жавобгар КМ\n"
-        "• Savdo rejasi: Гурух, Категория, январь … декабрь (sarlavha ustida yil)")
+        "• Savdo rejasi: Гурух, Категория, январь … декабрь (sarlavha ustida yil)\n"
+        "• KPI: Oy, Kategoriya, Ko'rsatkich, Joy, Maqsad turi, Maqsad, Izoh")
 
 
 async def load_any(pool, data: bytes, file_name: str | None, tg_user_id: int | None) -> str:

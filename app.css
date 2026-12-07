@@ -888,3 +888,41 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .tchip.sgchip{color:var(--muted)}
 .tchip.sgchip.hot{background:color-mix(in srgb,var(--bad) 12%,var(--card));color:var(--bad);font-weight:700}
 .tchip.sgchip[aria-pressed="true"]{outline:2px solid var(--bad);outline-offset:-2px}
+
+/* ---------- Reja → 🎯 KPI ---------- */
+.ulseg{display:flex;width:100%;background:transparent;box-shadow:none;padding:0;border-radius:0;border-bottom:1px solid var(--line);gap:0}
+.ulseg button{flex:1 1 0;background:transparent;color:var(--muted);border-radius:0;padding:8px 4px 9px;font-size:13.5px;border-bottom:2.5px solid transparent;margin-bottom:-1px}
+.ulseg button[aria-pressed="true"]{background:transparent;color:var(--accent);border-bottom-color:var(--accent)}
+.kmon{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.kmon .m{display:flex;align-items:center;gap:6px;font-size:15px}
+.kmon .m button{border:0;background:var(--card);box-shadow:var(--shadow);border-radius:999px;width:28px;height:28px;font-size:15px;color:var(--muted)}
+.ksum{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.ksum div{background:var(--card);box-shadow:var(--shadow);border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;font-size:11px;color:var(--muted)}
+.ksum b{font-size:17px;color:var(--ink)}.ksum .g b{color:var(--good)}.ksum .r b{color:var(--bad)}
+.kc{background:var(--card);box-shadow:var(--shadow);border-radius:14px;padding:11px 12px;display:flex;flex-direction:column;gap:6px;border:0;text-align:left;font:inherit;color:var(--ink);width:100%}
+.kc .h{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.kc .h b{font-size:14px}
+.kc .h small{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-top:1px}
+.kc .v{font-size:12px;color:var(--muted)}.kc .v>b:first-child{font-size:18px;color:var(--ink);margin-right:2px}.kc .v b.g2{color:var(--ink)}
+.trk{position:relative;display:block;height:8px;background:var(--card-2);border-radius:4px}
+.trk i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}.trk u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);text-decoration:none}
+.kc .f{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)}
+.st{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.st.g{background:color-mix(in srgb,var(--good) 14%,var(--card));color:var(--good)}
+.st.r{background:color-mix(in srgb,var(--bad) 13%,var(--card));color:var(--bad)}.st.n{background:var(--card-2);color:var(--muted)}
+.kadd{display:flex;gap:8px;flex-wrap:wrap}
+.kadd button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:10px;font:600 13px var(--font);white-space:nowrap}
+.kadd button.p{border:1px dashed var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:700}
+.kch{width:100%;height:150px;display:block}
+.lg1,.lg2,.lg3{display:inline-block;width:12px;height:0;border-top:2.5px solid var(--accent);vertical-align:middle;margin:0 3px 0 6px}
+.lg2{border-top:2px dashed var(--muted)}.lg3{border-top:2px dashed var(--good)}.lg1{margin-left:0}
+.kb .tb{display:grid;grid-template-columns:minmax(0,1fr) 78px 78px;gap:4px;font-size:12.5px;padding:7px 0;border-top:1px solid var(--line)}
+.kb .tb span:not(:first-child){text-align:right}.kb .tb.h{font-size:10.5px;color:var(--muted);font-weight:600;border-top:0;padding-top:0}
+.kb .tb .gd{color:var(--good)}.kb .tb .bd{color:var(--bad)}
+.kfm{display:flex;flex-direction:column;gap:10px}
+.kfm label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
+.kpills{display:flex;gap:6px;flex-wrap:wrap}
+.kpills button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 11px;font:500 13px var(--font);color:var(--ink)}
+.kpills button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.kfm .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kfm .prev{background:var(--card-2);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--ink-2);line-height:1.45}
+#paneReja{gap:10px}

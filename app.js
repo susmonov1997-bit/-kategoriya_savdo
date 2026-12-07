@@ -1582,6 +1582,7 @@ function setTab(t) {
   if (rj) { $('upTitle').textContent = 'Reja bajarilishi'; $('tmeta').textContent = META.data_to ? `ma'lumot ${dm(META.data_to)} gacha` : ''; }
   else updMeta();
   if (rj && !PL.data && !PL.loading) loadPlan();
+  if (rj) rjSync();
   document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
   window.scrollTo(0, 0);
   if (t === 'Umumiy') renderChart();                 // yashirin paytda kenglik 0 bo'ladi — qayta chizamiz
@@ -3834,6 +3835,174 @@ async function renderMxBranch(host) {
   $('mxBack').onclick = mxBack;
   host.querySelectorAll('[data-more]').forEach(x => x.onclick = () => { const k = x.dataset.more; MX.open[k] = (MX.open[k] || 8) + 20; renderMxBranch(host); });
   const em = $('mxExMore'); if (em) em.onclick = () => { MX.exLim += 30; renderMxBranch(host); };
+}
+
+// ============================================================ KPI (Reja → 🎯 KPI)
+// Oylik maqsadlar kategoriya kesimida: nematritsa qoldiq $ va nematritsa variant soni (filial / ombor / jami).
+const KP = {view: (() => { try { return localStorage.getItem('rjView') === 'kpi' ? 'kpi' : 'plan'; } catch (e) { return 'plan'; } })(),
+            month: null, data: null, item: null, seq: 0};
+const KP_ST = {on: ['g', "yo'lda"], behind: ['r', 'orqada'], up: ['r', "o'smoqda ▲"], ok: ['g', 'bajarildi ✓'], fail: ['r', 'bajarilmadi'], nodata: ['n', "ma'lumot yo'q"]};
+const KP_MET = {ox_usd: 'Nematritsa qoldiq, $', ox_sku: 'Nematritsa variant (SKU) soni'};
+const KP_SC = {b: 'Filiallar', w: 'Omborlar', a: 'Filial + ombor'};
+const KP_MON = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
+const kpMonName = m => { const [y, mm] = m.split('-').map(Number); return `${KP_MON[mm - 1]} ${y}`; };
+const kpShift = (m, k) => { const [y, mm] = m.split('-').map(Number), t = y * 12 + mm - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
+const kpV = (met, v) => v == null ? '—' : met === 'ox_usd' ? usd(v) : nf0.format(Math.round(v)) + ' ta';
+function kpGoalTxt(x) {
+  return x.goal_type === 'pct' ? `−${nf0.format(x.goal)}% → ${kpV(x.metric, x.target)}` : `≤ ${kpV(x.metric, x.goal)}`;
+}
+function rjSync() {        // Reja tabi: «📈 Reja | 🎯 KPI»
+  const k = KP.view === 'kpi';
+  document.querySelectorAll('#rjSeg [data-r]').forEach(b => b.setAttribute('aria-pressed', b.dataset.r === KP.view));
+  $('plCtl').hidden = k; $('plBody').hidden = k; $('kpiBody').hidden = !k;
+  if (TAB === 'Reja') $('upTitle').textContent = k ? 'KPI' : 'Reja bajarilishi';
+  if (k) renderKpi();
+}
+document.querySelectorAll('#rjSeg [data-r]').forEach(b => b.onclick = () => {
+  if (KP.view === b.dataset.r) return;
+  KP.view = b.dataset.r; KP.item = null;
+  try { localStorage.setItem('rjView', KP.view); } catch (e) {}
+  rjSync(); window.scrollTo(0, 0);
+});
+async function renderKpi(force) {
+  const host = $('kpiBody'), seq = ++KP.seq;
+  if (!KP.month) KP.month = tashToday().slice(0, 7);
+  if (KP.item) return renderKpiItem();
+  if (!KP.data || KP.data.month !== KP.month || force) {
+    host.innerHTML = `${kpNav()}<div class="empty">Yuklanmoqda…</div>`; kpNavWire(host);
+    try { const d = await api('kpi/list', {month: KP.month}); if (seq !== KP.seq) return; KP.data = d; }
+    catch (e) { host.innerHTML = `${kpNav()}<div class="errbox">${esc(e.message)}</div>`; kpNavWire(host); return; }
+  }
+  const d = KP.data, its = d.items, adm = META.is_admin;
+  const n = s => its.filter(x => s.includes(x.status)).length;
+  const card = x => { const [c, t] = KP_ST[x.status] || KP_ST.nodata;
+    const col = c === 'g' ? 'var(--good)' : c === 'r' ? 'var(--bad)' : 'var(--muted)';
+    const oth = ['b', 'w', 'a'].filter(k => k !== x.scope && x.other && x.other[k] != null).map(k => `${KP_SC[k].toLowerCase()}: ${kpV(x.metric, x.other[k])}`).join(' · ');
+    return `<button class="kc" data-k="${x.id}"><span class="h"><span><b>${esc(x.cat)}</b><small>${esc(x.metric_name)} · ${KP_SC[x.scope]}</small></span><span class="st ${c}">${t}</span></span>
+      <span class="v"><b>${kpV(x.metric, x.cur)}</b> · maqsad <b class="g2">${kpGoalTxt(x)}</b></span>
+      <span class="trk"><i style="width:${(x.pct || 0).toFixed(0)}%;background:${col}"></i>${x.status === 'ok' || x.status === 'fail' ? '' : `<u style="left:${Math.min(100, x.exp_pct || 0).toFixed(0)}%"></u>`}</span>
+      <span class="f"><span>${x.start_date ? dm(x.start_date) : ''}: ${kpV(x.metric, x.start)}</span><span>${x.status === 'ok' || x.status === 'fail' ? `oy oxiri: ${kpV(x.metric, x.cur)}` : `bugungi yo'l: ${kpV(x.metric, x.exp)}`}</span></span>
+      ${oth ? `<span class="f"><span>${oth}</span></span>` : ''}</button>`; };
+  host.innerHTML = `${kpNav(d)}
+    ${its.length ? `<div class="ksum"><div>KPI<b>${its.length}</b>ta</div><div class="g">yo'lda<b>${n(['on', 'ok'])}</b>ta</div><div class="r">orqada<b>${n(['behind', 'up', 'fail'])}</b>ta</div></div>
+      ${its.map(card).join('')}`
+      : `<div class="card"><div class="empty">${kpMonName(d.month)} uchun KPI qo'yilmagan.${adm ? '' : ' Administrator qo\'yadi.'}</div></div>`}
+    ${adm ? `<div class="kadd"><button class="p" id="kpAdd">＋ KPI qo'shish</button>${d.prev_n ? `<button id="kpCopy">⧉ O'tgan oydan (${d.prev_n})</button>` : ''}<button id="kpXl">⬇ Excel</button></div>`
+      : (its.length ? `<div class="kadd"><button id="kpXl">⬇ Excel</button></div>` : '')}
+    <p class="foot">Chiziq — boshlang'ich qiymatdan maqsadgacha bajarilgan qismi; qora belgi — bugungacha bo'lishi kerak bo'lgan joy (oy boshidan maqsadgacha to'g'ri chiziq). Qiymatlar har kungi qoldiq fayllaridan, Matritsa → Nematritsa bilan bir xil ta'rif: filialda — filial matritsasida yo'q tovar, omborda — uning birorta filiali matritsasida ham yo'q tovar. Variant soni — turli SKU'lar soni.${adm ? ' Excel — shu oy KPI\'lari; o\'zgartirib, botga yoki «📥» ga qayta yuklasangiz, fayldagi oy(lar) KPI\'lari almashtiriladi.' : ''}</p>`;
+  kpNavWire(host);
+  host.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { KP.item = {id: +b.dataset.k, data: null}; renderKpi(); window.scrollTo(0, 0); });
+  const a = $('kpAdd'); if (a) a.onclick = () => kpForm(null);
+  const c = $('kpCopy'); if (c) c.onclick = async () => { c.disabled = true; try { await api('kpi/copy', {month: KP.month}); KP.data = null; renderKpi(); } catch (e) { c.textContent = '❌ ' + e.message; } };
+  const x = $('kpXl'); if (x) x.onclick = async () => { const t = x.textContent; x.disabled = true; x.textContent = 'Tayyorlanmoqda…';
+    try { await api('kpi/export', {month: KP.month}); x.textContent = '✅ Botga yuborildi'; } catch (e) { x.textContent = '❌ ' + e.message; }
+    setTimeout(() => { x.textContent = t; x.disabled = false; }, 4000); };
+}
+function kpNav(d) {
+  const s = d && d.snap ? `qoldiq ${[d.snap.b && 'filial ' + dm(d.snap.b), d.snap.w && 'ombor ' + dm(d.snap.w)].filter(Boolean).join(' · ')}` : '';
+  return `<div class="kmon"><span class="m"><button id="kpPrev" aria-label="Oldingi oy">‹</button><b>${kpMonName(KP.month)}</b><button id="kpNext" aria-label="Keyingi oy">›</button></span><span class="hint">${s}</span></div>`;
+}
+function kpNavWire(host) {
+  host.querySelector('#kpPrev').onclick = () => { KP.month = kpShift(KP.month, -1); KP.item = null; renderKpi(); };
+  host.querySelector('#kpNext').onclick = () => { KP.month = kpShift(KP.month, 1); KP.item = null; renderKpi(); };
+}
+async function renderKpiItem() {
+  const host = $('kpiBody'), it = KP.item, seq = KP.seq;
+  const back = `<button class="tchip back" id="kpBack">‹ KPI · ${kpMonName(KP.month)}</button>`;
+  if (!it.data) {
+    host.innerHTML = `${back}<div class="empty">Yuklanmoqda…</div>`; $('kpBack').onclick = kpBack;
+    try { it.data = await api('kpi/item', {id: it.id}); } catch (e) { host.innerHTML = `${back}<div class="errbox">${esc(e.message)}</div>`; $('kpBack').onclick = kpBack; return; }
+    if (seq !== KP.seq || KP.item !== it) return;
+  }
+  const x = it.data, [c, t] = KP_ST[x.status] || KP_ST.nodata, adm = META.is_admin, us = x.metric === 'ox_usd';
+  // grafik: x — oy kuni (boshlang'ich — 0), haqiqiy chiziq, reja yo'li (boshlang'ich → maqsad), maqsad chizig'i
+  const W = 320, H = 130, m0 = x.month + '-01', dn = s => Math.max(0, Math.round((Date.parse(s) - Date.parse(m0)) / 864e5) + 1);
+  const pts = x.series.map(p => [dn(p.date), p.v]);
+  const vals = pts.map(p => p[1]).concat([x.target, x.start].filter(v => v != null));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.12 || hi * 0.1 || 1; lo = Math.max(0, lo - pad); hi += pad;
+  const X = d => 34 + (W - 40) * d / x.days, Y = v => 8 + (H - 26) * (1 - (v - lo) / (hi - lo));
+  const ax = [lo, (lo + hi) / 2, hi].map(v => `<text x="30" y="${Y(v) + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${us ? (v >= 1e6 ? nf1.format(v / 1e6) + 'm' : nf0.format(v / 1e3) + 'k') : nf0.format(v)}</text>`).join('');
+  const svg = pts.length ? `<svg viewBox="0 0 ${W} ${H}" class="kch">${ax}
+    <line x1="${X(0)}" x2="${X(x.days)}" y1="${Y(x.target)}" y2="${Y(x.target)}" stroke="var(--good)" stroke-dasharray="4 3"/>
+    <line x1="${X(0)}" x2="${X(x.days)}" y1="${Y(x.start)}" y2="${Y(x.target)}" stroke="var(--muted)" stroke-dasharray="3 3"/>
+    <polyline fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" points="${pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}"/>
+    ${pts.length ? `<circle cx="${X(pts[pts.length - 1][0])}" cy="${Y(pts[pts.length - 1][1])}" r="4" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/>` : ''}
+    <text x="${X(1)}" y="${H - 4}" font-size="9" fill="var(--muted)">1</text><text x="${X(x.days)}" y="${H - 4}" font-size="9" text-anchor="end" fill="var(--muted)">${x.days}</text></svg>` : '<div class="empty">Qoldiq ma\'lumoti yo\'q</div>';
+  const left = x.cur != null && x.target != null && x.cur > x.target ? `qoldi ${kpV(x.metric, x.cur - x.target)}` : (x.cur != null ? 'maqsadga yetildi ✓' : '');
+  const B = x.brands || [];
+  host.innerHTML = `${back}
+    <div class="kc"><span class="h"><span><b>${esc(x.cat)}</b><small>${esc(x.metric_name)} · ${KP_SC[x.scope]} · ${kpMonName(x.month)}</small></span><span class="st ${c}">${t}</span></span>
+      <span class="v"><b>${kpV(x.metric, x.cur)}</b> · maqsad ${kpGoalTxt(x)}${left ? ' · ' + left : ''}</span>
+      ${svg}
+      <span class="f"><span><i class="lg1"></i>haqiqiy <i class="lg2"></i>reja yo'li <i class="lg3"></i>maqsad</span><span>${x.cur_date ? dm(x.cur_date) : ''}</span></span>
+      <span class="f"><span>${x.start_date ? dm(x.start_date) : ''}: ${kpV(x.metric, x.start)}${x.day_need ? ` · kuniga ≈ ${kpV(x.metric, x.day_need)} kamayishi kerak` : ''}</span></span>
+      <span class="f"><span>${['b', 'w', 'a'].map(k => `${KP_SC[k]}: <b>${kpV(x.metric, x.other[k])}</b>`).join(' · ')}</span></span></div>
+    ${B.length ? `<div class="sec"><h2>Brendlar</h2><span class="hint">${us ? "nematritsa $" : 'nematritsa SKU'} · eng ko'pi tepada</span></div>
+      <div class="kc kb"><div class="tb h"><span>Brend</span><span>${x.start_date ? dm(x.start_date) : 'boshi'}</span><span>${x.cur_date ? dm(x.cur_date) : 'bugun'}</span></div>
+      ${B.map(b => { const v0 = us ? b.usd0 : b.sku0, v1 = us ? b.usd1 : b.sku1;
+        return `<div class="tb"><span><b>${esc(b.brand)}</b></span><span>${kpV(x.metric, v0)}</span><span class="${v1 < v0 ? 'gd' : v1 > v0 ? 'bd' : ''}">${kpV(x.metric, v1)}</span></div>`; }).join('')}</div>` : ''}
+    <button class="tchip" id="kpMx" style="align-self:flex-start">Matritsa → Nematritsa'da ko'rish ›</button>
+    ${x.note || x.by ? `<div class="hint">${x.note ? 'Izoh: ' + esc(x.note) : ''}${x.note && x.by ? ' · ' : ''}${x.by ? 'qo\'ydi: ' + esc(x.by) : ''}</div>` : ''}
+    ${adm ? `<div class="kadd"><button id="kpEd">✏️ Tahrirlash</button><button id="kpDel">🗑 O'chirish</button></div>` : ''}`;
+  $('kpBack').onclick = kpBack;
+  $('kpMx').onclick = () => { MX.view = 'tash'; MX.cat = x.category_id; STALE.Matritsa = true; setTab('Matritsa'); };
+  const e = $('kpEd'); if (e) e.onclick = () => kpForm(x);
+  const dl = $('kpDel'); if (dl) dl.onclick = async () => {
+    if (dl.dataset.sure !== '1') { dl.dataset.sure = '1'; dl.textContent = "Rostdan o'chirilsinmi? Yana bosing"; return; }
+    dl.disabled = true;
+    try { await api('kpi/delete', {id: x.id}); KP.item = null; KP.data = null; renderKpi(); } catch (er) { dl.textContent = '❌ ' + er.message; }
+  };
+}
+function kpBack() { KP.item = null; renderKpi(); window.scrollTo(0, 0); }
+function kpForm(x) {
+  const cats = (KP.data && KP.data.cats) || [];
+  const F = x ? {id: x.id, category_id: x.category_id, metric: x.metric, scope: x.scope, goal_type: x.goal_type, goal: x.goal, note: x.note || ''}
+    : {id: null, category_id: cats.length ? cats[0].id : null, metric: 'ox_usd', scope: 'b', goal_type: 'value', goal: '', note: ''};
+  const pill = (name, opts) => `<span class="kpills" data-f="${name}">${opts.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${String(F[name]) === k}">${l}</button>`).join('')}</span>`;
+  const host = openSheetBox(`${x ? '✏️ KPI' : '＋ Yangi KPI'} · ${kpMonName(KP.month)}`, `<div class="kfm">
+    <label>Kategoriya<select id="kfCat" class="pkin">${cats.map(c => `<option value="${c.id}" ${c.id === F.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label>Ko'rsatkich${pill('metric', [['ox_usd', 'Nematritsa qoldiq, $'], ['ox_sku', 'Nematritsa variant soni']])}</label>
+    <label>Joy${pill('scope', [['b', 'Filiallar'], ['w', 'Omborlar'], ['a', 'Filial + ombor']])}</label>
+    <label>Maqsad turi${pill('goal_type', [['value', 'Oy oxiridagi qiymat'], ['pct', '% kamayish']])}</label>
+    <div class="two"><label><span id="kfGl">Maqsad</span><input id="kfGoal" class="pkin" inputmode="decimal" value="${F.goal === '' ? '' : F.goal}"></label>
+      <label>Izoh (ixtiyoriy)<input id="kfNote" class="pkin" maxlength="300" value="${esc(F.note)}"></label></div>
+    <div class="prev" id="kfPrev">…</div><div id="kfErr"></div></div>`, `<button class="btn primary" id="kfSave" style="flex:1">Saqlash</button>`);
+  let pv = null, pseq = 0;
+  const num = () => { const v = parseFloat(String($('kfGoal').value).replace(/\s/g, '').replace(',', '.')); return isFinite(v) ? v : null; };
+  const draw = () => {
+    $('kfGl').textContent = F.goal_type === 'pct' ? 'Maqsad, % kamayish' : F.metric === 'ox_usd' ? 'Maqsad, $' : 'Maqsad, ta';
+    const b = $('kfPrev'); if (!pv) { b.textContent = 'Boshlang\'ich qiymat hisoblanmoqda…'; return; }
+    const s = pv.start[F.scope], cur = pv.cur[F.scope], g = num();
+    if (s == null) { b.innerHTML = "Bu oy uchun qoldiq ma'lumoti hali yo'q — boshlang'ich qiymat birinchi qoldiq faylidan olinadi."; return; }
+    let h = `${pv.start_date ? dm(pv.start_date) : 'Oy boshi'}dagi holat: <b>${kpV(F.metric, s)}</b> · hozir ${kpV(F.metric, cur)}`;
+    if (g != null) {
+      const tg = F.goal_type === 'pct' ? s * (1 - g / 100) : g, ch = s ? (tg / s - 1) * 100 : 0;
+      h += `<br>→ maqsad <b>${kpV(F.metric, tg)}</b> (${ch <= 0 ? '−' : '+'}${nf0.format(Math.abs(ch))}%)`;
+      if (cur > tg && pv.left) h += `. Kuniga ≈ <b>${kpV(F.metric, (cur - tg) / pv.left)}</b> kamayishi kerak.`;
+    }
+    b.innerHTML = h;
+  };
+  const load = async () => {
+    pv = null; draw(); const q = ++pseq;
+    try { const r = await api('kpi/preview', {month: KP.month, category_id: F.category_id, metric: F.metric}); if (q === pseq) { pv = r; draw(); } }
+    catch (e) { if (q === pseq) $('kfPrev').textContent = e.message; }
+  };
+  host.querySelectorAll('.kpills').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = () => {
+    F[g.dataset.f] = b.dataset.v; g.querySelectorAll('button').forEach(z => z.setAttribute('aria-pressed', z === b));
+    if (g.dataset.f === 'metric') load(); else draw();
+  }));
+  $('kfCat').onchange = e => { F.category_id = +e.target.value; load(); };
+  $('kfGoal').oninput = draw;
+  $('kfSave').onclick = async () => {
+    const g = num(), btn = $('kfSave');
+    if (g == null || g < 0 || (F.goal_type === 'pct' && g > 100)) { $('kfErr').innerHTML = `<div class="errbox">Maqsadni to'g'ri kiriting${F.goal_type === 'pct' ? ' (0–100)' : ''}</div>`; return; }
+    btn.disabled = true;
+    try {
+      await api('kpi/save', {id: F.id, month: KP.month, category_id: F.category_id, metric: F.metric, scope: F.scope, goal_type: F.goal_type, goal: g, note: $('kfNote').value});
+      closeSheet(); KP.data = null; if (KP.item) KP.item.data = null; renderKpi();
+    } catch (e) { btn.disabled = false; $('kfErr').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+  };
+  load();
 }
 
 init();
