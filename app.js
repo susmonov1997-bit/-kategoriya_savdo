@@ -2288,6 +2288,15 @@ const mxWhy = m => !m ? '' : m.k === 'sim' ? `<br><b class="bad">⚠ Matritsada 
   : m.k === 'id' ? `<br><b class="bad">⚠ Matritsada shu nom boshqa ID bilan: ${m.id} (${m.n} filial) — spravochnikda ikki ID, kirim boshqasiga tushgan</b>`
   : m.k === 'pend' ? `<br><b class="bad">⚠ Matritsada bor (${m.n} filial), lekin ID bog'lanmagan${m.ext ? ` (Товар ИД ${m.ext})` : ''} — 📥 → ⏳ Kutayotgan</b>`
   : `<br>matritsada faqat boshqa omborlar filiallarida (${m.n} filial)`;
+// «ko'rildi» — ro'yxat va kun bo'yicha blokda bir xil (signal id bo'yicha)
+function tmSeenSync(id, seen, note) {
+  const x = TM.sig && TM.sig.items.find(i => i.id === id);
+  if (x) { if (!!x.seen !== seen) TM.sig.count.new += seen ? -1 : 1; x.seen = seen ? new Date().toISOString() : null; if (note) x.note = note; }
+  if (TM.sd) TM.sd.d.days.forEach(dd => dd.items.forEach(i => { if (i.sid === id) { i.seen = seen; if (note) i.note = note; } }));
+  // tanlangan holat («Yangi»/«Ko'rilgan») bo'yicha kun bloki ham qayta olinadi
+  if (TM.sd && TM.sigF !== 'all') TM.sd = null;
+  tmSigUpd();
+}
 // signal berilgan kirimlar kun bo'yicha — tepadagi davr filtri bilan (signallar ro'yxati esa davrga bog'liq emas)
 async function tmSigDays() {
   const box = $('tmSd'); if (!box) return;
@@ -2304,13 +2313,25 @@ async function tmSigDays() {
     ${d.days.length ? `<div class="ablock">${d.days.map(x => { const op = TM.sdo.has(x.date);
       return `<button class="tmrow tmsg l1" data-sd="${x.date}"><span class="a"><b>${op ? '▾' : '▸'} ${dm(x.date)}</b><span class="h">${x.items.length} tovar×ombor</span></span>
         <span class="r"><b class="num">${usd(x.usd)}</b><span class="h num">${nf0.format(x.qty)} dona</span></span></button>
-        ${op ? `<div class="tmsub">${x.items.map(i => `<div class="tmrow l3${i.seen ? ' seen' : ''}"><span class="a"><b>${esc(i.name || 'ID ' + i.pid)}</b>
+        ${op ? `<div class="tmsub">${x.items.map(i => { const ok = TM.sdOpen === x.date + '|' + i.sid;
+          return `<div class="tmrow l3 tmsdr${i.seen ? ' seen' : ''}" data-sdr="${x.date}|${i.sid}"><span class="a"><b>${esc(i.name || 'ID ' + i.pid)}</b>
           <span class="h">${esc(i.wh || '—')} · ${nf0.format(i.qty)} dona${i.sup ? ' · ' + esc(i.sup) : ''}</span>
-          <span class="h">${esc(i.cat || '')} · ${esc(i.brand || '')}${i.ord ? ' · ' + esc(i.ord) : ''}</span></span>
-          <span class="r"><b class="num">${i.usd ? usd(i.usd) : ''}</b>${i.seen ? '<span class="h">✓</span>' : ''}</span></div>`).join('')}</div>` : ''}`; }).join('')}</div>
+          <span class="h">${esc(i.cat || '')} · ${esc(i.brand || '')}${i.ord ? ' · ' + esc(i.ord) : ''}</span>
+          ${i.note ? `<span class="h">💬 ${esc(i.note)}</span>` : ''}
+          ${ok ? `<span class="tmsact"><input class="pkin sm" id="tmSdNote" placeholder="izoh (ixtiyoriy)" value="${esc(i.note || '')}"><button class="pkgo" data-sdseen="${i.sid}">${i.seen ? '↺ Yangi qilish' : "✓ Ko'rildi"}</button></span>
+            <span class="h">Signal — shu ombor × tovar × oy uchun bitta: belgilansa, oyning boshqa kunlaridagi kirimlari ham ko'rilgan bo'ladi.</span>` : ''}</span>
+          <span class="r"><b class="num">${i.usd ? usd(i.usd) : ''}</b>${i.seen ? '<span class="h">✓</span>' : ''}</span></div>`; }).join('')}</div>` : ''}`; }).join('')}</div>
       <div class="hint">Jami ${usd(d.usd)} · ${nf0.format(d.qty)} dona · ${d.n} qator. Davr — tepadagi «${esc(periodText())}» filtri; bir kunda bir nechta kirim bo'lsa — qo'shiladi.</div>`
       : `<div class="card"><div class="empty">${per} davrida signal berilgan kirim yo'q</div></div>`}`;
   box.querySelectorAll('[data-sd]').forEach(b => b.onclick = () => { const k = b.dataset.sd; TM.sdo.has(k) ? TM.sdo.delete(k) : TM.sdo.add(k); tmSigDays(); });
+  box.querySelectorAll('[data-sdr]').forEach(r => r.onclick = e => { if (e.target.closest('.tmsact')) return; const k = r.dataset.sdr; TM.sdOpen = TM.sdOpen === k ? null : k; tmSigDays(); });
+  box.querySelectorAll('[data-sdseen]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); const id = +b.dataset.sdseen, note = ($('tmSdNote') || {}).value || null;
+    const row = d.days.flatMap(x => x.items).find(i => i.sid === id), was = !!row.seen;
+    try { await api(`supply/signals/${id}/seen`, {note, unseen: was}); } catch (er) { b.textContent = '❌ ' + er.message; return; }
+    tmSeenSync(id, !was, note); TM.sdOpen = null;
+    tmSignals($('tmBody'));
+  });
 }
 function tmSignals(host) {
   const S = TM.sig;
@@ -2343,7 +2364,8 @@ function tmSignals(host) {
       head(b, 2, `${b.P.size} tovar · ${b.ids.length} signal`) + (TM.so.has(b.k) ? by(b.P).map(p =>
         head(p, 3, `ID ${p.pid} · ${p.W.length} omborda${mxWhy(p.mx)}`) + (TM.so.has(p.k) ? p.W.sort((a, b) => (b.data.usd || 0) - (a.data.usd || 0)).map(whRow).join('') : '')).join('') : '')).join('')}</div>` : '')).join('');
   TM.sgIdx = new Map(); for (const c of C.values()) { TM.sgIdx.set(c.k, c.ids); for (const b of c.B.values()) TM.sgIdx.set(b.k, b.ids); }
-  host.innerHTML = `${tmSeg()}<div class="hint">🚫 matritsada yo'q tovar kirimi — shu ombor filiallarining birortasi matritsasida yo'q · yangilari botga ham keladi</div>
+  const fr = filters();
+  host.innerHTML = `${tmSeg()}<div class="hint">🚫 matritsada yo'q tovar kirimi — shu ombor filiallarining birortasi matritsasida yo'q · davr: <b>${dm(fr.date_from)}–${dm(fr.date_to)}</b> (shu davrda kirim bo'lganlari; dona va $ — davrdagi kirimlar) · yangilari botga ham keladi</div>
     <div class="tmgrp"><span class="seg mini" id="tmSf">${[['new', `Yangi ${S.count.new}`], ['seen', "Ko'rilgan"], ['all', `Hammasi ${S.count.all}`]].map(([k, l]) => `<button data-f="${k}" aria-pressed="${TM.sigF === k}">${l}</button>`).join('')}</span></div>
     ${items.length ? `<div class="ablock">${tree}</div><div class="hint">Kategoriya → brend → tovar → ombor. Ombor qatorini bossangiz — «✓ Ko'rildi» va izoh.</div>
       <button class="btn mxzx" id="tmSx">⬇ Excel — botga yuborish (${items.length})</button>` : `<div class="card"><div class="empty">${TM.sigF === 'new' ? "Yangi signal yo'q 👍" : "Signal yo'q"}</div></div>`}
@@ -2363,7 +2385,7 @@ function tmSignals(host) {
   host.querySelectorAll('[data-seen]').forEach(b => b.onclick = async e => {
     e.stopPropagation(); const id = +b.dataset.seen, x = S.items.find(i => i.id === id), note = ($('tmNote') || {}).value || null;
     try { await api(`supply/signals/${id}/seen`, {note, unseen: !!x.seen}); } catch (er) { return; }
-    if (note) x.note = note; x.seen = x.seen ? null : new Date().toISOString(); S.count.new += x.seen ? -1 : 1; TM.sigOpen = null; tmSignals(host);
+    tmSeenSync(id, !x.seen, note); TM.sigOpen = null; tmSignals(host);
   });
   host.querySelectorAll('[data-bulk]').forEach(b => b.onclick = async e => {
     e.stopPropagation(); const ids = TM.sgIdx.get(b.dataset.bulk) || []; b.disabled = true;

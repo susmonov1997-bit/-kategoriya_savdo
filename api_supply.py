@@ -111,17 +111,35 @@ async def _signals(con, f: Filters, user: User, status: str = "all") -> dict:
     w_ = q.ctes()
     locf = bool(f.region_ids or f.cluster_ids or f.branch_ids)
     wcond = "AND s.warehouse_id IN (SELECT warehouse_id FROM bb WHERE warehouse_id IS NOT NULL)" if locf else ""
+    # tepadagi davr: kirim signali — shu davrda kirim bo'lgan bo'lsa (dona/$ — davrdagi kirimlar), Artel jo'natmasi —
+    # hujjat sanasi davrda bo'lsa. «📅 Kun bo'yicha kirimlar» bilan bir xil qoida.
+    A, B = q.p(f.date_from), q.p(f.date_to)
     rows = await con.fetch(f"""WITH {w_}
 SELECT s.id, s.kind, s.data, s.created_at, s.seen_at, s.note, s.product_id, p.name pname, p.brand,
-       c.name cname, p.category_id, w.name wname
+       c.name cname, p.category_id, w.name wname, pr.q pq, pr.u pu, pr.d pdt, pr.ord pord, pr.sup psup
 FROM supply_signals s JOIN products p ON p.product_id = s.product_id
 JOIN categories c ON c.id = p.category_id LEFT JOIN warehouses w ON w.id = s.warehouse_id
+LEFT JOIN LATERAL (SELECT sum(r.qty)::float8 q, coalesce(sum(r.value_usd), 0)::float8 u, max(r.rec_date) d,
+                          string_agg(DISTINCT nullif(r.order_code, ''), ', ') ord, string_agg(DISTINCT nullif(r.supplier, ''), ', ') sup
+                   FROM wh_receipts r
+                   WHERE s.kind = 'kirim_nomx' AND r.warehouse_id = s.warehouse_id AND r.product_id = s.product_id
+                     AND to_char(r.rec_date, 'YYYY-MM') = split_part(s.skey, ':', 2)
+                     AND r.rec_date BETWEEN {A} AND {B}) pr ON true
 WHERE s.product_id IN (SELECT product_id FROM pd) {wcond}
+  AND CASE WHEN s.kind = 'kirim_nomx' THEN pr.q IS NOT NULL
+           WHEN s.data ? 'date' THEN (s.data->>'date')::date BETWEEN {A} AND {B}
+           ELSE true END
 ORDER BY s.seen_at IS NOT NULL, s.created_at DESC, (s.data->>'usd')::float8 DESC NULLS LAST
 LIMIT 5000""", *q.params)
-    items = [{"id": r["id"], "kind": r["kind"], "pid": r["product_id"], "name": r["pname"], "brand": r["brand"],
-              "cat": r["cname"], "wh": r["wname"], "created": r["created_at"], "seen": r["seen_at"], "note": r["note"],
-              "data": r["data"] if isinstance(r["data"], dict) else json.loads(r["data"] or "{}")} for r in rows]
+    items = []
+    for r in rows:
+        d = r["data"] if isinstance(r["data"], dict) else json.loads(r["data"] or "{}")
+        if r["kind"] == "kirim_nomx" and r["pq"] is not None:     # davrdagi kirimlar (oy jami emas)
+            d = {**d, "qty": r["pq"], "usd": r["pu"], "date": r["pdt"].isoformat(), "order": r["pord"] or "",
+                 "supplier": r["psup"] or d.get("supplier")}
+        items.append({"id": r["id"], "kind": r["kind"], "pid": r["product_id"], "name": r["pname"], "brand": r["brand"],
+                      "cat": r["cname"], "wh": r["wname"], "created": r["created_at"], "seen": r["seen_at"], "note": r["note"],
+                      "data": d})
     hints = await _mx_hints(con, {(x["pid"], x["name"]) for x in items if not x["seen"]})
     for x in items:
         if x["pid"] in hints:
@@ -210,14 +228,14 @@ async def signals_days(f: Filters, request: Request, status: str = "all", user: 
 SELECT r.rec_date, r.warehouse_id, w.name wname, r.product_id, p.name pname, p.brand, c.name cname,
        sum(r.qty)::float8 qty, coalesce(sum(r.value_usd), 0)::float8 usd,
        string_agg(DISTINCT nullif(r.supplier, ''), ', ') sup, string_agg(DISTINCT nullif(r.order_code, ''), ', ') ord,
-       s.id sid, s.seen_at IS NOT NULL seen
+       s.id sid, s.seen_at IS NOT NULL seen, s.note
 FROM wh_receipts r
 JOIN supply_signals s ON s.kind = 'kirim_nomx'
      AND s.skey = 'kn:' || to_char(r.rec_date, 'YYYY-MM') || ':' || r.warehouse_id || ':' || r.product_id
 JOIN products p ON p.product_id = r.product_id JOIN categories c ON c.id = p.category_id
 JOIN warehouses w ON w.id = r.warehouse_id
 WHERE r.rec_date BETWEEN {A} AND {B} AND r.product_id IN (SELECT product_id FROM pd) {wcond} {scond}
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 12, 13
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 12, 13, 14
 ORDER BY 1 DESC, usd DESC""", *q.params)
     days: dict = {}
     for r in rows:
@@ -225,7 +243,8 @@ ORDER BY 1 DESC, usd DESC""", *q.params)
         d["usd"] += r["usd"]
         d["qty"] += r["qty"]
         d["items"].append({"sid": r["sid"], "seen": r["seen"], "pid": r["product_id"], "name": r["pname"], "brand": r["brand"],
-                           "cat": r["cname"], "wh": r["wname"], "qty": r["qty"], "usd": r["usd"], "sup": r["sup"], "ord": r["ord"]})
+                           "cat": r["cname"], "wh": r["wname"], "qty": r["qty"], "usd": r["usd"], "sup": r["sup"], "ord": r["ord"],
+                           "note": r["note"]})
     out = list(days.values())
     return {"days": out, "usd": sum(d["usd"] for d in out), "qty": sum(d["qty"] for d in out),
             "n": sum(len(d["items"]) for d in out), "from": f.date_from, "to": f.date_to}

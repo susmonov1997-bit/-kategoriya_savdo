@@ -949,3 +949,4 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 #paneReja,#paneMatritsa{margin-top:-8px}
 .ulseg button{padding-top:3px}
 #mxView button{padding-top:3px}
+.tmsdr .tmsact{display:flex;gap:6px;flex-wrap:wrap;width:100%}.tmsdr .tmsact input{flex:1 1 140px;min-width:0;width:auto}.tmsdr .tmsact .pkgo{flex:0 0 auto}.tmsdr .a{flex:1;min-width:0}
