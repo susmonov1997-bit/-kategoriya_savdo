@@ -1576,6 +1576,7 @@ function setTab(t) {
   $('perBtn').hidden = t === 'Matritsa'; $('metricSeg').hidden = t === 'Matritsa' || t === 'Taminot';   // matritsa — joriy holat, davrga bog'liq emas
   $('topAnalytics').classList.toggle('mxhide', t === 'Matritsa');     // matritsada Filtr — sarlavha yonida
   $('topFil').hidden = t !== 'Matritsa'; if (t === 'Matritsa') mxFilBtn();
+  tmSigUpd();
   const rj = t === 'Reja';                            // reja — kategoriya/davr/filtrga bog'liq emas
   $('catBtn').hidden = rj; $('topAnalytics').hidden = rj; $('upTitle').hidden = !rj;
   if (rj) { $('upTitle').textContent = 'Reja bajarilishi'; $('tmeta').textContent = META.data_to ? `ma'lumot ${dm(META.data_to)} gacha` : ''; }
@@ -1606,6 +1607,7 @@ function setView(v) {
   $('viewUpload').hidden = v !== 'upload';
   $('tabbar').hidden = v !== 'analytics';
   $('topFil').hidden = v !== 'analytics' || TAB !== 'Matritsa';
+  tmSigUpd();
   if (v === 'upload') { if (PK.sec === 't') loadHistory(); pkLoad(); }
   if (v === 'analytics' && NEED_REFRESH) { NEED_REFRESH = false; PL.data = null; refreshMeta(); }
   if (v === 'analytics' && TAB === 'Reja') setTab('Reja');
@@ -2165,9 +2167,19 @@ const TM_WAIT = {
 };
 function loadSupplyTab() { STALE.Taminot = false; TM.data = null; TM.sig = null; SUP.g = null; SUP.r = null; SH.o = null; SH.t = null; renderTm(); }
 function tmSeg() {
-  const n = TM.sig ? TM.sig.count.new : 0;
-  return `<div class="seg tmseg" id="tmSeg">${TM_SEC.map(([k, l]) => `<button data-s="${k}" aria-pressed="${TM.sec === k}" class="${k === 's' ? 'tms' : ''}${k === 's' && n ? ' hot' : ''}">${k === 's' ? `⚠${n ? ' ' + n : ''}` : l}</button>`).join('')}</div>`;
+  tmSigUpd();
+  // signallar — tablar orasida emas, tepada «Filtr» yonidagi qizil tugmada (tmSigBtn)
+  return `<div class="seg tmseg" id="tmSeg">${TM_SEC.filter(([k]) => k !== 's').map(([k, l]) => `<button data-s="${k}" aria-pressed="${TM.sec === k}">${l}</button>`).join('')}</div>`;
 }
+function tmSigUpd() {
+  const b = $('tmSigBtn'); if (!b) return;
+  b.hidden = TAB !== 'Taminot' || $('viewAnalytics').hidden;
+  const n = TM.sig ? TM.sig.count.new : 0;
+  b.textContent = n ? `⚠ ${nf0.format(n)} signal` : '⚠ Signallar';
+  b.classList.toggle('hot', !!n);
+  b.setAttribute('aria-pressed', TM.sec === 's');
+}
+$('tmSigBtn').onclick = () => { if (TM.sec === 's') return; TM.sec = 's'; renderTm(); window.scrollTo(0, 0); };
 function tmWire(host) {
   host.querySelectorAll('#tmSeg [data-s]').forEach(b => b.onclick = () => { if (TM.sec === b.dataset.s) return; TM.sec = b.dataset.s; renderTm(); window.scrollTo(0, 0); });
 }

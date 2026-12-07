@@ -880,3 +880,11 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .gsw,#mxSeg.gsw{display:inline-flex;width:auto;gap:2px;background:var(--card);box-shadow:var(--shadow);border-radius:999px;padding:2px;flex:0 0 auto}
 .gsw button,#mxSeg.gsw button{flex:0 0 auto;border:0;background:none;border-radius:999px;padding:3px 9px;font:600 11.5px var(--font);color:var(--muted);white-space:nowrap}
 .gsw button[aria-pressed="true"],#mxSeg.gsw button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}
+
+/* Ta'minot: chiziqli tablar; signal — tepada «Filtr» yonida */
+#tmSeg{background:transparent;box-shadow:none;padding:0;border-radius:0;border-bottom:1px solid var(--line);gap:0;display:flex;width:100%}
+#tmSeg button{flex:1 1 auto;background:transparent;color:var(--muted);border-radius:0;padding:8px 4px 9px;font-size:13px;border-bottom:2.5px solid transparent;margin-bottom:-1px}
+#tmSeg button[aria-pressed="true"]{background:transparent;color:var(--accent);border-bottom-color:var(--accent)}
+.tchip.sgchip{color:var(--muted)}
+.tchip.sgchip.hot{background:color-mix(in srgb,var(--bad) 12%,var(--card));color:var(--bad);font-weight:700}
+.tchip.sgchip[aria-pressed="true"]{outline:2px solid var(--bad);outline-offset:-2px}
