@@ -2713,7 +2713,7 @@ function noStock() {
 }
 async function loadStockTab() {
   STALE.Qoldiq = false;
-  QS.sig = QS.map = QS.ov = null;
+  QS.sig = QS.map = QS.ov = QS.ex = QS.sr = null; QS.hist = {};
   if (QS.detail) QS.detail.data = null;      // ochiq ro'yxat/karta ham yangi filtr va davr bilan qayta olinadi
   renderStock();
 }
@@ -2872,7 +2872,7 @@ function closeDetail() {
 }
 async function renderDetail() {
   const host = $('qBody'), D_ = QS.detail;
-  if (D_.q.list) return renderListView(host, D_);
+  if (D_.q.list) return ['zakaz', 'move', 'oos'].includes(D_.q.list) ? renderActView(host, D_) : renderListView(host, D_);
   if (!D_.data) {
     host.innerHTML = `<button class="tchip back" id="qBack">‹ Orqaga</button><div class="empty">Yuklanmoqda…</div>`;
     $('qBack').onclick = closeDetail;
@@ -2917,32 +2917,228 @@ async function renderOverview(host) {
   if (!QS.ov) {
     host.innerHTML = `<div class="empty">Yuklanmoqda…</div>`;
     try {
-      const d = await api('stock/overview', {...stockFilters(), ...stockNorm()});
+      const [d, x] = await Promise.all([api('stock/overview', {...stockFilters(), ...stockNorm()}),
+        api('stock/extra', {...stockFilters(), ...stockNorm()}).catch(() => null)]);
       if (seq !== QS.seq) return;
-      QS.ov = d;
+      QS.ov = d; QS.ex = x; QS.hist = {};
     } catch (e) { host.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   }
-  const d = QS.ov, t = d.total;
+  const d = QS.ov, t = d.total, x = QS.ex || {}, xt = x.total, xw = x.warehouses || {};
   if (!d.snap || (!d.snap.b && !d.snap.w)) { host.innerHTML = noStock(); return; }
-  const gc = (k, x, y) => `<div><small>${k}</small><b>${x}</b><small>${y || '&nbsp;'}</small></div>`;
+  const gc = (k, v, y) => `<div><small>${k}</small><b>${v}</b><small>${y || '&nbsp;'}</small></div>`;
   const bar = days => `<span class="dbar"><i style="left:${Math.min(100, (days == null ? 100 : days / 60 * 100)).toFixed(0)}%"></i></span>`;
-  host.innerHTML = `${linkWarn(d.links)}<div class="hint">${snapNote(d.snap)}</div>
+  const inc = xt && (xt.t + xt.o > 0 || x.ship_last);
+  const incCell = inc ? gc("🚚 Yo'lda + 📝 zakaz", `${nf0.format(xt.t + xt.o)} dona`, `kelgani bilan ${dTxtK(xt.days_in)}`) : gc('OOS', nf0.format(t.oos), 'filial×SKU');
+  // omborlar: tartib
+  const wsort = QS.wsort || 'days';
+  const wk = w => { const z = xw[w.id] || {}; return z.t + z.o > 0 ? z.days_in : w.days; };
+  const whs = [...d.warehouses].sort((a, b) => wsort === 'name' ? (a.name || '').localeCompare(b.name || '')
+    : wsort === 'oos' ? (b.oos - a.oos) || ((xw[b.id] || {}).risk || 0) - ((xw[a.id] || {}).risk || 0)
+    : (wk(a) ?? 1e9) - (wk(b) ?? 1e9));
+  const whPill = w => {
+    const z = xw[w.id]; if (!z) return dPill(w.days);
+    if (z.t + z.o > 0) return `<span class="qp ${dCls(z.days_in)}">kelgani bilan ${dTxtK(z.days_in)}</span>`;
+    return `<span class="qp ${dCls(w.days)}">${dTxtK(w.days)}${w.days != null && w.days < 15 ? " · kelayotgani yo'q" : ''}</span>`;
+  };
+  const whCard = w => { const z = xw[w.id];
+    return `<button class="li can qw" data-w="${w.id}"><span class="r1"><span class="n">🏬 ${esc(w.name)}</span><span class="v">${MQ() ? nf0.format(w.stock + w.br_stock) + ' dona' : smoney(w.value)}</span></span>
+      <span class="m">${whPill(w)}<span>omborda <b>${nf0.format(w.stock)}</b></span>${z ? `<span>🚚 yo'lda <b>${nf0.format(z.t)}</b></span><span>📝 zakazda <b>${nf0.format(z.o)}</b></span>` : ''}</span>
+      <span class="m"><span>filiallarda ${dTxtK(w.br_days)}</span><span>OOS ${nf0.format(w.oos)}</span></span>
+      <span class="m"><span>${esc(w.regions.join(', '))}</span></span>${bar(z && z.t + z.o > 0 ? z.days_in : w.days)}</button>`; };
+  host.innerHTML = `${linkWarn(d.links)}
+    <div class="qsrch"><input id="qSrch" class="pkin" type="search" placeholder="🔍 SKU qidirish: model yoki ID" value="${esc(QS.q || '')}" autocomplete="off">${QS.q ? '<button class="x" id="qSrchX" aria-label="Tozalash">✕</button>' : ''}</div>
+    <div id="qSr"></div>
+    <div id="qOv">
+    <div class="hint">${snapNote(d.snap)}${x.ship_last ? ` · Artel jo'natmalari ${dm(x.ship_last)} gacha` : ''}</div>
     <div class="qtot"><div class="r1"><span>Jami qoldiq</span><span class="pl">${dTxtK(t.days)}</span></div>
       <div class="big">${MQ() ? nf0.format(t.br_stock + t.wh_stock) + ' dona' : smoney(t.br_value + t.wh_value)}</div>
       <div class="g3">${MQ() ? gc('Filiallar', `${nf0.format(t.br_stock)} dona`, smoney(t.br_value)) + gc('Omborlar', `${nf0.format(t.wh_stock)} dona`, smoney(t.wh_value))
-        : gc('Filiallar', smoney(t.br_value), `${nf0.format(t.br_stock)} dona · tannarx`) + gc('Omborlar', smoney(t.wh_value), `${nf0.format(t.wh_stock)} dona · A narx×kurs`)}${gc('OOS', nf0.format(t.oos), 'filial×SKU')}</div></div>
-    ${listCards(d.lists)}
-    <div class="sec"><h2>Omborlar</h2><span class="hint">o'z filiallari savdosiga</span></div>
-    ${d.warehouses.map(w => `<button class="li can qw" data-w="${w.id}"><span class="r1"><span class="n">🏬 ${esc(w.name)}</span><span class="v">${MQ() ? nf0.format(w.stock + w.br_stock) + ' dona' : smoney(w.value)}</span></span>
-      <span class="m">${dPill(w.days)}<span>omborda <b>${nf0.format(w.stock)}</b> dona</span><span>filiallarda ${dTxtK(w.br_days)}</span><span>OOS ${nf0.format(w.oos)}</span></span>
-      <span class="m"><span>${esc(w.regions.join(', '))}</span></span>${bar(w.days)}</button>`).join('')}
+        : gc('Filiallar', smoney(t.br_value), `${nf0.format(t.br_stock)} dona · tannarx`) + gc('Omborlar', smoney(t.wh_value), `${nf0.format(t.wh_stock)} dona · A narx×kurs`)}${incCell}</div></div>
+    ${actBlock(d.lists, x.actions, x.zakaz_days)}
+    ${catBlock(x.cats)}
+    <section class="card dyn mxdaily" id="qHist"></section>
+    <div class="sec"><h2>Omborlar</h2><select id="qWs" class="qws" aria-label="Omborlar tartibi">${[['days', '↕ kunga yetadi'], ['oos', '↕ OOS / xavf'], ['name', '↕ nomi']].map(([k, l]) => `<option value="${k}" ${wsort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${whs.map(whCard).join('')}
+    ${whs.length ? `<div class="qwx"><select id="qWx" class="pkin" aria-label="Ombor">${whs.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select><button class="btn ghost" id="qWxB">⬇ SKU × filiallar (Excel)</button></div>
+      <div class="hint">Excel — tanlangan ombor: SKU qatorlari, ustunlar — filiallar qoldig'i; omborda, yo'lda, zakazda, necha kunga yetadi. Botga yuboriladi.</div>` : ''}
     <div class="sec"><h2>Hududlar</h2><span class="hint">filial qoldig'i · kam qolgani tepada</span></div>
     ${d.regions.map(r => `<button class="li can qr" data-r="${r.id}"><span class="r1"><span class="n">${esc(r.name)}</span><span class="v">${MQ() ? nf0.format(r.stock) + ' dona' : smoney(r.value)}</span></span>
       <span class="m">${dPill(r.days)}<span><b>${nf0.format(r.stock)}</b> dona</span><span>${r.branches} filial</span><span>OOS ${nf0.format(r.oos)}</span></span>${bar(r.days)}</button>`).join('')}
-    <p class="foot">Filial qoldig'i — tannarxda (Kirim So'm), ombor qoldig'i — «A сектор» narxi × kurs (${nf0.format(d.rate || 0)}). Necha kunga yetadi — qoldiq ÷ 30 kunlik o'rtacha savdo.</p>`;
+    <p class="foot">Filial qoldig'i — tannarxda (Kirim So'm), ombor qoldig'i — «A сектор» narxi × kurs (${nf0.format(d.rate || 0)}). Necha kunga yetadi — qoldiq ÷ 30 kunlik o'rtacha savdo. «Kelgani bilan» — omborda + yo'lda + ochiq zakaz (Artel jo'natmalari) ÷ shu ombor filiallarining kunlik savdosi; belgi qizil bo'lsa — kelayotgan tovar ham yo'q.</p>
+    </div>`;
   host.querySelectorAll('[data-list]').forEach(b => b.onclick = () => openDetail({list: b.dataset.list}));
   host.querySelectorAll('.qw').forEach(b => b.onclick = () => openDetail({loc_type: 'w', loc_id: +b.dataset.w}));
   host.querySelectorAll('.qr').forEach(b => b.onclick = () => openDetail({loc_type: 'region', loc_id: +b.dataset.r}));
+  host.querySelectorAll('[data-qc]').forEach(b => b.onclick = () => {
+    const k = b.dataset.qc; st.f.category = new Set([k]); remember('category', k, b.dataset.qn); resetView(); load();
+  });
+  $('qWs').onchange = e => { QS.wsort = e.target.value; renderOverview(host); };
+  const wx = $('qWxB'); if (wx) wx.onclick = () => stockWhExport(wx, +$('qWx').value);
+  stockHist($('qHist'), {});
+  srchWire(host);
+  if (QS.q && QS.q.length >= 2) stockSearch();
+}
+// ---------------------------------------------------------------- ✅ Bugun qilinadiganlar
+const ACT_T = {zakaz: '🔴 Zakaz kerak', send: '🚚 Ombordan yuborish', move: "↔️ Filialdan filialga", oos: '🚫 OOS',
+               over: '📈 Ortiqcha qoldiq', idle: '💤 Harakatsiz qoldiq'};
+function actBlock(l, a, zd) {
+  if (!l && !a) return '';
+  const row = (k, h, v1, v2) => `<button class="r" data-list="${k}"><span class="a"><b>${ACT_T[k]}</b><span class="h">${h}</span></span><span class="v">${v1}<span class="h">${v2}</span></span></button>`;
+  const rs = [];
+  if (a) rs.push(row('zakaz', `kelayotgani bilan ham ${zd || 15} kundan kamga yetadi`, `${nf0.format(a.zakaz.positions)} poz`,
+    a.zakaz.positions ? (MQ() ? `taklif ${nf0.format(a.zakaz.need)} dona` : `≈ ${smoney(a.zakaz.risk)}/kun xavf`) : '👍'));
+  if (l) rs.push(row('send', `omborda bor, filialda ${QS.td} kundan kamga yetadi`, `${nf0.format(l.send.positions)} poz`, `${nf0.format(l.send.qty)} dona`));
+  if (a) rs.push(row('move', "omborda yo'q — bir filialda ortiqcha, boshqasida kam", `${nf0.format(a.move.positions)} poz`, `${nf0.format(a.move.qty)} dona`));
+  if (a) rs.push(row('oos', 'filialda 0, 30 kunda sotilgan', nf0.format(a.oos.positions), MQ() ? 'filial×SKU' : `≈ ${smoney(a.oos.risk)}/kun`));
+  if (l) rs.push(row('over', '&gt; 90 kunga yetadi', MQ() ? `${nf0.format(l.over.qty || 0)} dona` : smoney(l.over.value), `${nf0.format(l.over.positions)} poz`));
+  if (l) rs.push(row('idle', '60 kun sotuvsiz', MQ() ? `${nf0.format(l.idle.qty || 0)} dona` : smoney(l.idle.value), `${nf0.format(l.idle.positions)} poz`));
+  return `<div class="sec"><h2>✅ Bugun qilinadiganlar</h2><span class="hint">bosing — ro'yxat</span></div><div class="qact">${rs.join('')}</div>`;
+}
+// ---------------------------------------------------------------- kategoriyalar bo'yicha qoldiq
+function catBlock(cs) {
+  if (!cs || cs.length < 2) return '';
+  const chg = c => c.chg == null || Math.abs(c.chg) < 1 ? '' : `<span class="hint">${c.chg > 0 ? '▲' : '▼'} ${nf0.format(Math.abs(c.chg))}% hafta</span>`;
+  return `<div class="sec"><h2>Kategoriyalar</h2><span class="hint">bosing — filtr</span></div>
+    <div class="qcg"><div class="cg h"><span>Kategoriya</span><span>dona</span><span>${USD() ? '$' : "so'm"}</span><span>kunga</span></div>
+    ${cs.map(c => `<button class="cg" data-qc="${c.id}" data-qn="${esc(c.name)}"><span><b>${esc(c.name)}</b>${chg(c)}${c.oos ? `<span class="hint">OOS ${nf0.format(c.oos)}</span>` : ''}</span>
+      <span>${nf0.format(c.stock)}</span><span>${smoney(c.value)}</span><span><span class="qp ${dCls(c.days)}">${c.days == null ? '—' : nf0.format(Math.round(c.days))}</span></span></button>`).join('')}</div>`;
+}
+// ---------------------------------------------------------------- qoldiq dinamikasi
+async function stockHist(box, extra, key) {
+  if (!box) return;
+  const hd = QS.hd || 30, ck = (key || 'all') + '|' + hd;
+  QS.hist = QS.hist || {};
+  const draw = () => {
+    box.innerHTML = `<div class="sh"><h2>Qoldiq dinamikasi</h2><div class="seg mini">${[30, 90].map(k => `<button data-qhd="${k}" aria-pressed="${hd === k}">${k} kun</button>`).join('')}</div></div>
+      <div class="chartwrap"><div class="empty">${QS.hist[ck] ? '' : 'Yuklanmoqda…'}</div></div>`;
+    box.querySelectorAll('[data-qhd]').forEach(b => b.onclick = () => { const k = +b.dataset.qhd; if (k === QS.hd) return; QS.hd = k; stockHist(box, extra, key); });
+  };
+  draw();
+  if (!QS.hist[ck]) {
+    try { QS.hist[ck] = await api('stock/hist', {...stockFilters(), ...extra, days: hd}); }
+    catch (e) { box.querySelector('.chartwrap').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+    if ((QS.hd || 30) !== hd || !box.isConnected) return;
+  }
+  const h = QS.hist[ck], ds = h.dates || [];
+  const cw = box.querySelector('.chartwrap');
+  if (ds.length < 2) { cw.innerHTML = `<div class="empty">Dinamika uchun kamida 2 kunlik qoldiq kerak${ds.length ? ` — hozir ${dm(ds[0].date)} dagi bitta fayl bor` : ''}. Qoldiq fayllari har kuni yuklansa, grafik to'lib boradi.</div>`; return; }
+  const q = MQ(), dates = ds.map(r => r.date);
+  const line = ds.map(r => q ? r.bq + r.wq : (USD() && META.fx_rate ? (r.bv + r.wv) / META.fx_rate : r.bv + r.wv));
+  const bars = ds.map(r => r.sq);                       // savdo — doim dona (o'ng o'q)
+  const mx = Math.max(...line), sc = q ? [1, ''] : mx >= 1e9 ? [1e9, ' mlrd'] : mx >= 1e6 ? [1e6, ' mln'] : mx >= 1e3 ? [1e3, ' ming'] : [1, ''];
+  const f0 = ds[0], f1 = ds[ds.length - 1], v0 = line[0], v1 = line[line.length - 1];
+  const ch = v0 ? Math.round((v1 / v0 - 1) * 100) : null;
+  const fv = v => q ? nf0.format(Math.round(v)) : money(v);
+  box.querySelector('.sh').insertAdjacentHTML('afterend', `<div class="legend"><span><i style="background:var(--accent)"></i>qoldiq, ${q ? 'dona' : (sc[1].trim() ? sc[1].trim() + ' ' : '') + (USD() ? '$' : "so'm")}${h.no_wh ? ' (faqat filiallar)' : ''}</span><span><i style="background:var(--bad);opacity:.35;height:8px"></i>savdo, dona/kun</span></div>`);
+  mxChart(cw, {dates, line, bars, area: true, label: 'Qoldiq dinamikasi', fmtAx: t => nf1.format(t / sc[0]).replace(/,0$/, ''),
+    tip: i => `<b>${dm(dates[i])}</b> · qoldiq ${fv(line[i])}${q ? ' dona' : ''}<br>filial ${nf0.format(ds[i].bq)} · ombor ${nf0.format(ds[i].wq)} dona<br>savdo ${nf0.format(bars[i])} dona${q ? '' : ' · ' + smoney(ds[i].sa)}`});
+  cw.insertAdjacentHTML('afterend', `<div class="mini3"><div>${dm(f0.date)}<b>${fv(v0)}</b>${q ? 'dona' : '&nbsp;'}</div><div>${dm(f1.date)}<b>${fv(v1)}</b>${q ? 'dona' : '&nbsp;'}</div>
+    <div>o'zgarish<b class="${ch > 0 ? '' : 'bad'}">${ch == null ? '—' : (ch > 0 ? '+' : '') + nf0.format(ch) + '%'}</b>${h.sales_chg == null ? '&nbsp;' : `savdo ${h.sales_chg > 0 ? '+' : ''}${nf0.format(h.sales_chg)}%`}</div></div>
+    <div class="hint">Qoldiq — har kungi filial + ombor fayllaridan (fayl bo'lmagan kunda oldingisi). Savdo o'zgarishi — davrning ikkinchi yarmi birinchisiga nisbatan.</div>`);
+}
+// ---------------------------------------------------------------- SKU qidiruvi
+function srchWire(host) {
+  const i = $('qSrch'); if (!i) return;
+  let tm = null;
+  i.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { QS.q = i.value.trim(); QS.sr = null; QS.srOpen = null; stockSearch(); }, 400); };
+  i.onkeydown = e => { if (e.key === 'Enter') { clearTimeout(tm); QS.q = i.value.trim(); QS.sr = null; stockSearch(); i.blur(); } };
+  const x = $('qSrchX'); if (x) x.onclick = () => { QS.q = ''; QS.sr = null; renderOverview(host); };
+}
+async function stockSearch() {
+  const box = $('qSr'), ov = $('qOv'); if (!box) return;
+  const q = QS.q || '';
+  if (q.length < 2) { box.innerHTML = ''; if (ov) ov.hidden = false; return; }
+  if (ov) ov.hidden = true;
+  if (!QS.sr || QS.sr.q !== q) {
+    box.innerHTML = `<div class="empty">Qidirilmoqda…</div>`;
+    try { const r = await api('stock/search', {...stockFilters(), q}); if (QS.q !== q) return; QS.sr = r; }
+    catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  }
+  const r = QS.sr, shortW = n => (n || '').replace(/ омбори$/, '');
+  if (!r.items.length) { box.innerHTML = `<div class="card"><div class="empty">«${esc(q)}» bo'yicha tovar topilmadi (tanlangan kategoriya / filtr ichida)</div></div>`; return; }
+  box.innerHTML = `<div class="sec"><h2>🔍 «${esc(q)}»</h2><span class="hint">${r.items.length} ta tovar</span></div><div class="qact">${r.items.map(x => {
+    const open = QS.srOpen === x.pid;
+    const whl = x.whs.map(w => `${esc(shortW(w.name))} ${nf0.format(w.qty)}${w.t ? ` · 🚚 ${nf0.format(w.t)}` : ''}${w.o ? ` · 📝 ${nf0.format(w.o)}` : ''}`).join(' | ');
+    const top = x.branches.filter(b => b.qty > 0).slice(0, 6).map(b => `${esc(b.name.replace(/ filiali$/, ''))} ${nf0.format(b.qty)}`).join(' · ');
+    return `<button class="r" data-sp="${x.pid}"><span class="a"><b>${esc(x.name)}</b><span class="h">ID ${x.pid} · jami ${nf0.format(x.stock)} dona${x.t + x.o ? ` · 🚚 ${nf0.format(x.t)} · 📝 ${nf0.format(x.o)}` : ''}${x.oos ? ` · OOS ${x.oos} filial` : ''}</span></span><span class="v">${dPill(x.days)}</span></button>
+      ${open ? `<div class="r sub"><span class="a"><span class="h">Omborlar: ${whl || "yo'q"}</span>
+        <span class="h">Filiallar (${x.nb} tasida bor${x.oos ? `, ${x.oos} tasida 0` : ''}): ${top || '—'}${x.nb > 6 ? ' …' : ''}</span>
+        <span class="h">Savdo ${nf1.format(x.sd || 0)} dona/kun · filiallarda ${nf0.format(x.br)} · omborlarda ${nf0.format(x.wh)}</span>
+        <span class="qbtn2"><button data-sb="${x.pid}">Filiallar ro'yxati ›</button><button data-sh="${x.pid}">Dinamika ›</button></span></span></div>` : ''}`;
+  }).join('')}</div><p class="foot">Qidiruv — tanlangan kategoriya va filtr ichida; model nomining bir qismi yoki tovar ID.</p>`;
+  box.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { const k = +b.dataset.sp; QS.srOpen = QS.srOpen === k ? null : k; stockSearch(); });
+  box.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => {
+    const x = r.items.find(i => i.pid === +b.dataset.sb);
+    openSheetBox(esc(x.name), `<div class="qact">${x.branches.map(br => `<div class="r"><span class="a"><b>${esc(br.name)}</b><span class="h">${esc(br.region || '')} · ${esc(shortW(br.wh))} · ${nf1.format(br.sd || 0)} dona/kun</span></span>
+      <span class="v">${nf0.format(br.qty)} dona<span class="h">${br.oos ? '<span class="qp lo">OOS</span>' : dTxtK(br.days)}</span></span></div>`).join('') || `<div class="empty">Filiallarda yo'q</div>`}</div>`);
+  });
+  box.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => {
+    const x = r.items.find(i => i.pid === +b.dataset.sh);
+    const h = openSheetBox(esc(x.name), `<section class="dyn mxdaily" id="qHistS"></section>`);
+    stockHist(h.querySelector('#qHistS'), {product_ids: [x.pid]}, 'p' + x.pid);
+  });
+}
+async function stockWhExport(btn, wid) {
+  const t = btn.textContent; btn.disabled = true; btn.textContent = 'Tayyorlanmoqda…';
+  try { await api('stock/wh_export', {...stockFilters(), wid}); btn.textContent = '✅ Botga yuborildi';
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } catch (e) {} }
+  catch (e) { btn.textContent = '❌ ' + e.message; }
+  setTimeout(() => { btn.textContent = t; btn.disabled = false; }, 4000);
+}
+// ---------------------------------------------------------------- amal ro'yxatlari: zakaz · ko'chirish · OOS
+const ACT_TABS = [['zakaz', '🔴 Zakaz'], ['send', '🚚 Yuborish'], ['move', "↔️ Ko'chirish"], ['oos', '🚫 OOS']];
+function actTabs(cur) {
+  const a = QS.ex && QS.ex.actions, l = QS.ov && QS.ov.lists;
+  const n = k => k === 'send' ? (l ? l.send.positions : null) : (a ? a[k].positions : null);
+  return `<div class="qchips qat">${ACT_TABS.map(([k, lb]) => `<button data-at="${k}" aria-pressed="${cur === k}">${lb}${n(k) != null ? ` <b>${nf0.format(n(k))}</b>` : ''}</button>`).join('')}</div>`;
+}
+function actTabsWire(host, D_) {
+  host.querySelectorAll('[data-at]').forEach(b => b.onclick = () => {
+    if (D_.q.list === b.dataset.at) return; D_.q.list = b.dataset.at; D_.data = null; D_.show = {}; D_.open = null; renderDetail();
+  });
+}
+async function renderActView(host, D_) {
+  const q = D_.q;
+  if (!D_.data || D_.kind !== q.list) {
+    host.innerHTML = `<button class="tchip back" id="qBack">‹ Orqaga</button>${actTabs(q.list)}<div class="empty">Yuklanmoqda…</div>`;
+    $('qBack').onclick = closeDetail; actTabsWire(host, D_);
+    try { D_.data = await api('stock/actions', {...stockFilters(), ...stockNorm(), kind: q.list, limit: 500}); D_.kind = q.list; }
+    catch (e) { host.innerHTML = `<button class="tchip back" id="qBack">‹ Orqaga</button><div class="errbox">${esc(e.message)}</div>`; $('qBack').onclick = closeDetail; return; }
+    if (QS.detail !== D_) return;
+  }
+  const d = D_.data, items = d.items || [], n = (D_.show && D_.show.n) || 30;
+  const shortW = s => (s || '').replace(/ омбори$/, ''), shortB = s => (s || '').replace(/ filiali$/, '');
+  const inc = x => `${x.t ? `<span>🚚 yo'lda <b>${nf0.format(x.t)}</b></span>` : ''}${x.o ? `<span>📝 zakazda <b>${nf0.format(x.o)}</b></span>` : ''}`;
+  let rows = '', expl = '', tot = '';
+  if (q.list === 'zakaz') {
+    tot = `${nf0.format(d.total)} poz · taklif ${nf0.format(d.summary.zakaz.need)} dona`;
+    expl = `Zona (ombor + uning filiallari) × SKU: 30 kunda sotilgan, qoldiq + yo'lda + ochiq zakaz bilan ham ${d.zakaz_days} kundan kamga yetadi. Taklif = ${d.norm_days} kunlik savdo − qoldiq − yo'lda − zakaz (me'yor «🚚 Yuborish» bo'limidagi bilan bir xil). Xavf — kunlik savdo summasi.`;
+    rows = items.slice(0, n).map(x => `<div class="li"><span class="r1"><span class="n">${esc(x.name)}</span><span class="v">+${nf0.format(x.need)} dona</span></span>
+      <span class="m"><span class="qp ${dCls(x.days_in)}">${x.t + x.o ? 'kelgani bilan ' : ''}${dTxtK(x.days_in)}</span><span>${esc(shortW(x.zone))}</span><span>omborda <b>${nf0.format(x.wh_stock)}</b></span><span>filiallarda <b>${nf0.format(x.br_stock)}</b></span>${inc(x)}</span>
+      <span class="m"><span>savdo ${nf1.format(x.sd)} dona/kun${MQ() ? '' : ` · ≈ ${smoney(x.risk)}/kun`}</span>${x.oos ? `<span>OOS ${x.oos} filial</span>` : ''}<span>${esc(x.brand || '')} · ${esc(x.cat || '')}</span></span></div>`).join('');
+  } else if (q.list === 'move') {
+    tot = `${nf0.format(d.total)} poz · ${nf0.format(d.summary.move.qty)} dona`;
+    expl = `Omborda shu SKU yo'q. Beruvchi filialda 30 kunda sotilmagan yoki ${d.donor_days} kundan ko'pga yetadi — unda 30 kunlik savdosi qoladi. Oluvchi filialda ${d.send_days} kundan kamga yetadi — ${d.norm_days} kunlik savdogacha to'ldiriladi. Avval shu hududdagi filial.`;
+    rows = items.slice(0, n).map(x => `<div class="li"><span class="r1"><span class="n">${esc(x.name)}</span><span class="v">${nf0.format(x.qty)} dona</span></span>
+      <span class="m"><span>📤 <b>${esc(shortB(x.from))}</b> (${nf0.format(x.from_have)} · ${x.from_days == null ? 'sotilmagan' : dTxtK(x.from_days)})</span><span>→</span><span>📥 <b>${esc(shortB(x.to))}</b> (${nf0.format(x.to_have)} · ${x.to_have > 0 ? dTxtK(x.to_days) : 'OOS'})</span></span>
+      <span class="m"><span>${esc(shortW(x.zone))}${x.same ? ` · ${esc(x.to_reg || '')}` : ` · ${esc(x.from_reg || '')} → ${esc(x.to_reg || '')}`}</span>${MQ() ? '' : `<span>≈ ${smoney(x.risk)}/kun</span>`}<span>${esc(x.brand || '')}</span></span></div>`).join('');
+  } else {
+    tot = `${nf0.format(d.total)} filial×SKU${MQ() ? '' : ` · ≈ ${smoney(d.summary.oos.risk)}/kun`}`;
+    expl = "Filialda qoldiq 0, oxirgi 30 kunda sotilgan (qoldiq fayliga kirgan filiallar). Yonida — shu filial omborida, yo'lda va zakazda qancha borligi: omborda bo'lsa — «🚚 Yuborish», hech qayerda bo'lmasa — «🔴 Zakaz».";
+    rows = items.slice(0, n).map(x => `<div class="li"><span class="r1"><span class="n">${esc(x.name)}</span><span class="v">${MQ() ? nf1.format(x.sd) + ' dona/kun' : smoney(x.risk) + '/kun'}</span></span>
+      <span class="m"><span><b>${esc(shortB(x.branch))}</b> · ${esc(x.region || '')}</span>${x.wh ? `<span class="qp ok">omborida ${nf0.format(x.wh)}</span>` : `<span>omborida 0</span>`}${inc(x)}</span>
+      <span class="m"><span>${esc(x.brand || '')} · ${esc(x.cat || '')}</span></span></div>`).join('');
+  }
+  if (!items.length) rows = `<div class="card"><div class="empty">${q.list === 'zakaz' ? "Zakaz kerak bo'lgan tovar yo'q 👍" : q.list === 'move' ? "Ko'chirish taklifi yo'q 👍" : "OOS yo'q 👍"}</div></div>`;
+  host.innerHTML = `<button class="tchip back" id="qBack">‹ Orqaga</button>
+    <div class="qdh"><h2>${ACT_T[q.list]}</h2><div class="hint">${tot} · ${snapNote(d.snap)}</div></div>
+    ${actTabs(q.list)}<div class="hint">${expl}</div>${rows}
+    ${items.length > n ? `<button class="more" id="qAMore">Yana ${nf0.format(items.length - n)} ta ▾</button>` : ''}
+    <button class="btn ghost" id="qXl">⬇ Excel — botga</button>`;
+  $('qBack').onclick = closeDetail;
+  $('qXl').onclick = e => stockExport(e.currentTarget);
+  actTabsWire(host, D_);
+  const mo = $('qAMore'); if (mo) mo.onclick = () => { D_.show = {n: n + 30}; renderActView(host, D_); };
 }
 // ---------------------------------------------------------------- ro'yxatlar: yuborish · ortiqcha · harakatsiz
 function listCards(l) {
@@ -3018,11 +3214,12 @@ async function renderListView(host, D_) {
       <div class="nt" style="margin-top:8px"><b>Ro'yxatga kirish — filialda kamga yetsa</b><span>&lt; ${QS.td} kun</span></div>
       <div class="nch">${TRIG_OPTS.map(k => `<button data-td="${k}" aria-pressed="${QS.td === k}">${k}</button>`).join('')}</div>
       <div class="hint">Filialda ${QS.td} kundan kamga yetadigan SKU'ga ${QS.nd} kunlik savdoga yetadigan qoldiq yuboriladi. Ro'yxat, jami va Excel shu bo'yicha.</div></div>` : ''}
-    <div class="seg big">${segs}</div>${body}
+    ${q.list === 'send' ? actTabs('send') : ''}<div class="seg big">${segs}</div>${body}
     <button class="btn ghost" id="qXl">⬇ Excel</button>`;
   $('qBack').onclick = closeDetail;
   $('qXl').onclick = e => stockExport(e.currentTarget);
-  const renorm = () => { saveNorm(); D_.data = null; D_.open = new Set(); D_.show = {}; QS.ov = null; renderListView(host, D_); };
+  actTabsWire(host, D_);
+  const renorm = () => { saveNorm(); D_.data = null; D_.open = new Set(); D_.show = {}; QS.ov = null; QS.ex = null; renderListView(host, D_); };
   host.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { if (QS.nd === +b.dataset.nd) return; QS.nd = +b.dataset.nd; renorm(); });
   host.querySelectorAll('[data-td]').forEach(b => b.onclick = () => { if (QS.td === +b.dataset.td) return; QS.td = +b.dataset.td; renorm(); });
   host.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { D_.by = b.dataset.g; D_.open = new Set(); D_.show = {}; renderListView(host, D_); });

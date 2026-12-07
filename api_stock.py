@@ -915,7 +915,7 @@ async def stock_lists(req: ListReq, request: Request, user: User = Depends(curre
 LV_NAMES = ["Tugadi", "Tugayapti", "Kamaymoqda"]
 
 
-def build_xlsx(base: dict, lists: dict, sku_rows: list, prod: dict) -> bytes:
+def build_xlsx(base: dict, lists: dict, sku_rows: list, prod: dict, acts: dict | None = None) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -977,6 +977,27 @@ def build_xlsx(base: dict, lists: dict, sku_rows: list, prod: dict) -> bytes:
                 x["branches"], round(x["value"]), ", ".join(f"{t['name']} — {round(t['qty'])}" for t in x["top"])]
                + ([x["days"]] if extra else []) for x in lists[key]],
               [22, 16, 12, 10, 40, 10, 10, 10, 10, 15, 40] + ([11] if extra else []))
+    if acts:
+        sheet(wb.create_sheet("Zakaz kerak"), ["Zona (ombor)", "Kategoriya", "Brend", "Tovar ID", "Tovar", "Qoldiq (zona)",
+                                               "Omborda", "Filiallarda", "Yo'lda", "Zakazda", "Savdo, dona/kun", "Kunga yetadi",
+                                               "Kelgani bilan, kun", f"Taklif ({acts['norm_days']} kunlik)", "OOS filial",
+                                               "Xavf, so'm/kun"],
+              [[x["zone"], x["cat"], x["brand"], x["pid"], x["name"], round(x["stock"]), round(x["wh_stock"]),
+                round(x["br_stock"]), round(x["t"]) or None, round(x["o"]) or None, x["sd"], x["days"], x["days_in"],
+                x["need"], x["oos"], x["risk"]] for x in acts["zakaz"]],
+              [18, 16, 12, 10, 40, 10, 9, 10, 8, 8, 10, 10, 11, 12, 8, 13])
+        sheet(wb.create_sheet("Filialdan filialga"), ["Zona (ombor)", "Kategoriya", "Brend", "Tovar ID", "Tovar", "Qayerdan",
+                                                      "Hudud", "Unda bor", "Unda kunga", "Qayerga", "Hudud", "Unda bor",
+                                                      "Unda kunga", "Ko'chirish, dona", "Xavf, so'm/kun"],
+              [[x["zone"], x["cat"], x["brand"], x["pid"], x["name"], x["from"], x["from_reg"], round(x["from_have"]),
+                x["from_days"] if x["from_days"] is not None else "sotilmagan", x["to"], x["to_reg"], round(x["to_have"]),
+                x["to_days"], x["qty"], x["risk"]] for x in acts["move"]],
+              [18, 16, 12, 10, 40, 24, 16, 9, 10, 24, 16, 9, 10, 11, 13])
+        sheet(wb.create_sheet("OOS"), ["Filial", "Hudud", "Ombor", "Kategoriya", "Brend", "Tovar ID", "Tovar",
+                                       "Savdo, dona/kun", "Omborida", "Yo'lda", "Zakazda", "Xavf, so'm/kun"],
+              [[x["branch"], x["region"], x["zone"], x["cat"], x["brand"], x["pid"], x["name"], x["sd"],
+                round(x["wh"]) or None, round(x["t"]) or None, round(x["o"]) or None, x["risk"]] for x in acts["oos"]],
+              [24, 16, 18, 16, 12, 10, 40, 10, 9, 8, 8, 13])
     import io
     buf = io.BytesIO()
     wb.save(buf)
@@ -992,8 +1013,13 @@ async def export_bytes(con, f: Filters, cats: list[int], attrs: dict,
     br_rows, wh_rows, prod, zs = await _sku_level(con, f, cats, attrs, sn)
     meta = {"branches": base["meta"]["branches"], "wh": base["meta"]["wh"]}
     lists = build_lists(br_rows, wh_rows, prod, meta, base["rate"], norm_days, trig_days, zs)
+    import api_stock2   # amallar: zakaz kerak · filialdan filialga · OOS
+    meta2 = {"branches": {k: {**v, "region": v.get("region")} for k, v in base["meta"]["branches"].items()}, "wh": base["meta"]["wh"]}
+    pids = list({r["product_id"] for r in br_rows} | {r["product_id"] for r in wh_rows})
+    tr, op = await api_stock2._incoming(con, pids)
+    acts = api_stock2.build_actions(br_rows, wh_rows, prod, meta2, zs, tr, op, norm_days, trig_days)
     d = sn["b"] or sn["w"]
-    return build_xlsx(base, lists, br_rows, prod), f"Qoldiq_signallari_{d.strftime('%d.%m.%Y')}.xlsx"
+    return build_xlsx(base, lists, br_rows, prod, acts), f"Qoldiq_signallari_{d.strftime('%d.%m.%Y')}.xlsx"
 
 
 @router.post("/export")
@@ -1013,7 +1039,7 @@ async def stock_export(req: StockReq, request: Request, user: User = Depends(cur
     bot = Bot(config.BOT_TOKEN)
     try:
         await bot.send_document(user.id, BufferedInputFile(data, filename=fname),
-                                caption="📦 Qoldiq: signallar, SKU'lar, ombordan yuborish, ortiqcha, harakatsiz")
+                                caption="📦 Qoldiq: signallar, SKU'lar, ombordan yuborish, ortiqcha, harakatsiz, zakaz kerak, filialdan filialga, OOS")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
     finally:
