@@ -2993,7 +2993,8 @@ async function renderOverview(host) {
   if (QS.q && QS.q.length >= 2) stockSearch();
 }
 // ---------------------------------------------------------------- yig'iladigan bo'limlar (holati telefon xotirasida)
-const QFOLD = (() => { try { const v = JSON.parse(localStorage.getItem('qFold') || 'null'); return new Set(Array.isArray(v) ? v : ['act']); } catch (e) { return new Set(['act']); } })();
+// sukut — hammasi yopiq (qFold2: avvalgi «Bugun qilinadiganlar ochiq» holati eslab qolinmaydi)
+const QFOLD = (() => { try { const v = JSON.parse(localStorage.getItem('qFold2') || 'null'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } })();
 function foldSec(key, title, sum, body) {
   const open = QFOLD.has(key);
   return `<button class="sec qfold" data-fold="${key}" aria-expanded="${open}"><h2><span class="ar">${open ? '▾' : '▸'}</span> ${title}</h2><span class="hint">${sum || ''}</span></button>
@@ -3003,7 +3004,7 @@ function foldWire(host, onOpen) {
   host.querySelectorAll('[data-fold]').forEach(b => b.onclick = () => {
     const k = b.dataset.fold, box = host.querySelector(`[data-fb="${k}"]`), open = !QFOLD.has(k);
     open ? QFOLD.add(k) : QFOLD.delete(k);
-    try { localStorage.setItem('qFold', JSON.stringify([...QFOLD])); } catch (e) {}
+    try { localStorage.setItem('qFold2', JSON.stringify([...QFOLD])); } catch (e) {}
     box.hidden = !open; b.setAttribute('aria-expanded', open); b.querySelector('.ar').textContent = open ? '▾' : '▸';
     if (open && onOpen) onOpen(k);
   });
