@@ -193,6 +193,44 @@ async def signals(f: Filters, request: Request, status: str = "all", user: User 
         return await _signals(con, f, user, status)
 
 
+@router.post("/signals/days")
+async def signals_days(f: Filters, request: Request, status: str = "all", user: User = Depends(current_user)):
+    """Signal berilgan kirimlar kun bo'yicha (tepadagi davr: date_from … date_to). Signal — ombor × tovar × oy;
+    bu yerda shu signal oyidagi haqiqiy kirim qatorlari (wh_receipts) sanasi bilan ko'rsatiladi."""
+    from api_stock import _SQL
+    async with request.app.state.pool.acquire() as con:
+        cats, attrs, _ = await _M().scope_ctx(con, f, user)
+        q = _SQL(f, cats, attrs)
+        w_ = q.ctes()
+        A, B = q.p(f.date_from), q.p(f.date_to)
+        locf = bool(f.region_ids or f.cluster_ids or f.branch_ids)
+        wcond = "AND r.warehouse_id IN (SELECT warehouse_id FROM bb WHERE warehouse_id IS NOT NULL)" if locf else ""
+        scond = {"new": "AND s.seen_at IS NULL", "seen": "AND s.seen_at IS NOT NULL"}.get(status, "")
+        rows = await con.fetch(f"""WITH {w_}
+SELECT r.rec_date, r.warehouse_id, w.name wname, r.product_id, p.name pname, p.brand, c.name cname,
+       sum(r.qty)::float8 qty, coalesce(sum(r.value_usd), 0)::float8 usd,
+       string_agg(DISTINCT nullif(r.supplier, ''), ', ') sup, string_agg(DISTINCT nullif(r.order_code, ''), ', ') ord,
+       s.id sid, s.seen_at IS NOT NULL seen
+FROM wh_receipts r
+JOIN supply_signals s ON s.kind = 'kirim_nomx'
+     AND s.skey = 'kn:' || to_char(r.rec_date, 'YYYY-MM') || ':' || r.warehouse_id || ':' || r.product_id
+JOIN products p ON p.product_id = r.product_id JOIN categories c ON c.id = p.category_id
+JOIN warehouses w ON w.id = r.warehouse_id
+WHERE r.rec_date BETWEEN {A} AND {B} AND r.product_id IN (SELECT product_id FROM pd) {wcond} {scond}
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 12, 13
+ORDER BY 1 DESC, usd DESC""", *q.params)
+    days: dict = {}
+    for r in rows:
+        d = days.setdefault(r["rec_date"], {"date": r["rec_date"].isoformat(), "usd": 0.0, "qty": 0.0, "items": []})
+        d["usd"] += r["usd"]
+        d["qty"] += r["qty"]
+        d["items"].append({"sid": r["sid"], "seen": r["seen"], "pid": r["product_id"], "name": r["pname"], "brand": r["brand"],
+                           "cat": r["cname"], "wh": r["wname"], "qty": r["qty"], "usd": r["usd"], "sup": r["sup"], "ord": r["ord"]})
+    out = list(days.values())
+    return {"days": out, "usd": sum(d["usd"] for d in out), "qty": sum(d["qty"] for d in out),
+            "n": sum(len(d["items"]) for d in out), "from": f.date_from, "to": f.date_to}
+
+
 class SeenReq(BaseModel):
     note: str | None = None
     unseen: bool = False

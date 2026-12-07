@@ -2288,6 +2288,30 @@ const mxWhy = m => !m ? '' : m.k === 'sim' ? `<br><b class="bad">⚠ Matritsada 
   : m.k === 'id' ? `<br><b class="bad">⚠ Matritsada shu nom boshqa ID bilan: ${m.id} (${m.n} filial) — spravochnikda ikki ID, kirim boshqasiga tushgan</b>`
   : m.k === 'pend' ? `<br><b class="bad">⚠ Matritsada bor (${m.n} filial), lekin ID bog'lanmagan${m.ext ? ` (Товар ИД ${m.ext})` : ''} — 📥 → ⏳ Kutayotgan</b>`
   : `<br>matritsada faqat boshqa omborlar filiallarida (${m.n} filial)`;
+// signal berilgan kirimlar kun bo'yicha — tepadagi davr filtri bilan (signallar ro'yxati esa davrga bog'liq emas)
+async function tmSigDays() {
+  const box = $('tmSd'); if (!box) return;
+  const F = filters(), key = JSON.stringify([F, TM.sigF]);
+  if (!TM.sd || TM.sd.key !== key) {
+    box.innerHTML = `<div class="sec"><h2>📅 Kun bo'yicha kirimlar</h2></div><div class="empty">Yuklanmoqda…</div>`;
+    try { const r = await api('supply/signals/days?status=' + TM.sigF, F); TM.sd = {key, d: r}; }
+    catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+    if (!$('tmSd')) return;
+  }
+  const d = TM.sd.d; TM.sdo = TM.sdo || new Set();
+  const per = `${dm(d.from)}–${dm(d.to)}`;
+  box.innerHTML = `<div class="sec"><h2>📅 Kun bo'yicha kirimlar</h2><span class="hint">${per} · ${TM.sigF === 'new' ? 'yangi' : TM.sigF === 'seen' ? "ko'rilgan" : 'hammasi'}</span></div>
+    ${d.days.length ? `<div class="ablock">${d.days.map(x => { const op = TM.sdo.has(x.date);
+      return `<button class="tmrow tmsg l1" data-sd="${x.date}"><span class="a"><b>${op ? '▾' : '▸'} ${dm(x.date)}</b><span class="h">${x.items.length} tovar×ombor</span></span>
+        <span class="r"><b class="num">${usd(x.usd)}</b><span class="h num">${nf0.format(x.qty)} dona</span></span></button>
+        ${op ? `<div class="tmsub">${x.items.map(i => `<div class="tmrow l3${i.seen ? ' seen' : ''}"><span class="a"><b>${esc(i.name || 'ID ' + i.pid)}</b>
+          <span class="h">${esc(i.wh || '—')} · ${nf0.format(i.qty)} dona${i.sup ? ' · ' + esc(i.sup) : ''}</span>
+          <span class="h">${esc(i.cat || '')} · ${esc(i.brand || '')}${i.ord ? ' · ' + esc(i.ord) : ''}</span></span>
+          <span class="r"><b class="num">${i.usd ? usd(i.usd) : ''}</b>${i.seen ? '<span class="h">✓</span>' : ''}</span></div>`).join('')}</div>` : ''}`; }).join('')}</div>
+      <div class="hint">Jami ${usd(d.usd)} · ${nf0.format(d.qty)} dona · ${d.n} qator. Davr — tepadagi «${esc(periodText())}» filtri; bir kunda bir nechta kirim bo'lsa — qo'shiladi.</div>`
+      : `<div class="card"><div class="empty">${per} davrida signal berilgan kirim yo'q</div></div>`}`;
+  box.querySelectorAll('[data-sd]').forEach(b => b.onclick = () => { const k = b.dataset.sd; TM.sdo.has(k) ? TM.sdo.delete(k) : TM.sdo.add(k); tmSigDays(); });
+}
 function tmSignals(host) {
   const S = TM.sig;
   if (!S) { host.innerHTML = `${tmSeg()}<div class="empty">Yuklanmoqda…</div>`; return tmWire(host); }
@@ -2322,8 +2346,10 @@ function tmSignals(host) {
   host.innerHTML = `${tmSeg()}<div class="hint">🚫 matritsada yo'q tovar kirimi — shu ombor filiallarining birortasi matritsasida yo'q · yangilari botga ham keladi</div>
     <div class="tmgrp"><span class="seg mini" id="tmSf">${[['new', `Yangi ${S.count.new}`], ['seen', "Ko'rilgan"], ['all', `Hammasi ${S.count.all}`]].map(([k, l]) => `<button data-f="${k}" aria-pressed="${TM.sigF === k}">${l}</button>`).join('')}</span></div>
     ${items.length ? `<div class="ablock">${tree}</div><div class="hint">Kategoriya → brend → tovar → ombor. Ombor qatorini bossangiz — «✓ Ko'rildi» va izoh.</div>
-      <button class="btn mxzx" id="tmSx">⬇ Excel — botga yuborish (${items.length})</button>` : `<div class="card"><div class="empty">${TM.sigF === 'new' ? "Yangi signal yo'q 👍" : "Signal yo'q"}</div></div>`}`;
+      <button class="btn mxzx" id="tmSx">⬇ Excel — botga yuborish (${items.length})</button>` : `<div class="card"><div class="empty">${TM.sigF === 'new' ? "Yangi signal yo'q 👍" : "Signal yo'q"}</div></div>`}
+    <div id="tmSd"></div>`;
   tmWire(host);
+  tmSigDays();
   host.querySelectorAll('#tmSf [data-f]').forEach(b => b.onclick = () => { TM.sigF = b.dataset.f; tmSignals(host); });
   const sx = $('tmSx');
   if (sx) sx.onclick = async () => {
