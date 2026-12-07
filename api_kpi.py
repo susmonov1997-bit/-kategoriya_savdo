@@ -409,3 +409,35 @@ async def kpi_preview(req: PrevReq, request: Request, user: User = Depends(curre
                 "start_date": mv["dates"][0] if mv["dates"] else None, "days": (month_end(m0) - m0).days + 1,
                 "left": max(1, (month_end(m0) - max(date.fromisoformat(mv["dates"][-1]), m0)).days + 1) if mv["dates"] else None}
     return await _M().cached(request, user, "kpi_prev", req.model_dump(), run)
+
+
+@router.post("/facts")
+async def kpi_facts(req: MonthReq, request: Request, user: User = Depends(current_user)):
+    """KPI qo'yilmagan bo'lsa ham — har kategoriya bo'yicha hozirgi nematritsa: $ va variant soni (filial / ombor / jami),
+    oy boshiga nisbatan o'zgarish. Faqat matritsada bor kategoriyalar."""
+    m0 = month_of(req.month)
+
+    async def run():
+        async with request.app.state.pool.acquire() as con:
+            from api_matrix import _hist_ready
+            await _hist_ready(con)
+            ok = await _cats_ok(user)
+            cats = [r["id"] for r in await con.fetch(
+                "SELECT DISTINCT category_id id FROM matrix_hist WHERE ver = (SELECT max(ver) FROM matrix_hist)")]
+            cats = [c for c in cats if ok is None or c in ok]
+            if not cats:
+                return {"rows": [], "dates": []}
+            names = {r["id"]: r["name"] for r in await con.fetch("SELECT id, name FROM categories WHERE id = ANY($1::int[])", cats)}
+            mv = await month_values(con, m0, cats)
+        rows = []
+        for c in cats:
+            x = {"id": c, "name": names.get(c)}
+            for sc in ("b", "w", "a"):
+                for met in ("ox_usd", "ox_sku"):
+                    v = mv["vals"].get((c, sc, met)) or []
+                    x[f"{sc}_{met}"] = [v[0], v[-1]] if v else [None, None]
+            if any((x[f"{sc}_ox_usd"][1] or 0) > 0 for sc in ("b", "w")):
+                rows.append(x)
+        rows.sort(key=lambda r: -(r["b_ox_usd"][1] or 0))
+        return {"rows": rows, "dates": [mv["dates"][0], mv["dates"][-1]] if mv["dates"] else []}
+    return await _M().cached(request, user, "kpi_facts", {"m": m0.isoformat()}, run)

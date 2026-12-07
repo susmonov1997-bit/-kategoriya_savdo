@@ -926,3 +926,11 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .kfm .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kfm .prev{background:var(--card-2);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--ink-2);line-height:1.45}
 #paneReja{gap:10px}
+
+/* KPI: hozirgi holat */
+.kf .tb{display:grid;grid-template-columns:minmax(0,1fr) 92px 70px;gap:6px;font-size:12.5px;padding:7px 0;border:0;border-top:1px solid var(--line);background:transparent;font-family:inherit;color:var(--ink);text-align:left;width:100%;align-items:center}
+.kf .tb>span:not(:first-child){text-align:right;display:flex;flex-direction:column;align-items:flex-end}
+.kf .tb.h{font-size:10.5px;color:var(--muted);font-weight:600;border-top:0;padding-top:0}
+.kf .tb.t{background:var(--card-2);margin:0 -12px -11px;padding:8px 12px;border-radius:0 0 14px 14px}
+.kf small{font-size:10.5px}.kf .gd{color:var(--good)}.kf .bd{color:var(--bad)}
+.kf .tb.t{width:auto}
