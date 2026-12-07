@@ -479,8 +479,8 @@ async def overview(req: StockReq, request: Request, user: User = Depends(current
                            "regions": sorted({meta["regions"].get(br[b]["region_id"]) for b in b_["br"] if b in br})})
     # tarmoq: ombor bo'lsa — omborlar zonasi savdosi (barcha filiallar), bo'lmasa — qoldiq faylidagi filiallar savdosi
     qn, q7n = (tw["q"], tw["q7"]) if base["w"] else (tb["q"], tb["q7"])
-    lsum = (await _lists(request, user, req)).get("summary")
-    return {"snap": base["snap"], "rate": rate, "counts": counts, "lists": lsum, "links": base.get("links"),
+    # ro'yxatlar xulosasi (og'ir: filial × SKU) — /api/stock/extra da, sahifa ochilishini kutdirmaydi
+    return {"snap": base["snap"], "rate": rate, "counts": counts, "lists": None, "links": base.get("links"),
             "total": {"br_stock": tb["sq"], "br_value": tb["sv"], "wh_stock": tw["sq"], "wh_value": tw["sv"] * rate,
                       "days": _r(_days_eff(tb["sq"] + tw["sq"], qn, q7n)),
                       "br_days": _r(_days_eff(tb["sq"], tb["q"], tb["q7"])),
@@ -883,13 +883,37 @@ async def lists_data(con, f: Filters, cats: list[int], attrs: dict,
     return out
 
 
+async def sku_data(request: Request, user: User, f: Filters) -> dict:
+    """Filial × SKU va ombor × SKU (_sku_level) — bir marta hisoblanib keshlanadi: ro'yxatlar (yuborish · ortiqcha ·
+    harakatsiz) va amallar (zakaz · ko'chirish · OOS) shundan quriladi. Qoldiq yo'q bo'lsa — {}."""
+    async def run():
+        async with request.app.state.pool.acquire() as con:
+            cats, attrs = await _ctx(con, f, user)
+            sn = await snapshots(con, f.date_to)
+            if not sn["b"] and not sn["w"]:
+                return {}
+            meta = {"branches": {r["id"]: dict(r) for r in await con.fetch(
+                        """SELECT b.id, b.name, b.warehouse_id, b.region_id, rg.name region
+                           FROM branches b JOIN regions rg ON rg.id = b.region_id""")},
+                    "wh": {r["id"]: r["name"] for r in await con.fetch("SELECT id, name FROM warehouses")}}
+            rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to",
+                                            sn["w"] or sn["b"]) or 0)
+            br_rows, wh_rows, prod, zs = await _sku_level(con, f, cats, attrs, sn)
+            return {"sn": sn, "meta": meta, "rate": rate, "br": br_rows, "wh": wh_rows, "prod": prod, "zs": zs}
+    return await _M().cached(request, user, "stock_sku", f.model_dump(mode="json", include=_SK), run)
+
+
 async def _lists(request: Request, user: User, f: StockReq) -> dict:
     nd, td = f.norm_days, f.trig_days
 
     async def run():
-        async with request.app.state.pool.acquire() as con:
-            cats, attrs = await _ctx(con, f, user)
-            return await lists_data(con, f, cats, attrs, nd, td)
+        x = await sku_data(request, user, f)
+        if not x:
+            return {"snap": None}
+        out = build_lists(x["br"], x["wh"], x["prod"], x["meta"], x["rate"], nd, td, x["zs"])
+        out["snap"] = {k: (v.isoformat() if v else None) for k, v in x["sn"].items()}
+        out["rate"] = x["rate"]
+        return out
     payload = {**f.model_dump(mode="json", include=_SK), "nd": nd, "td": td}
     return await _M().cached(request, user, "stock_lists", payload, run)
 

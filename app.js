@@ -2713,7 +2713,7 @@ function noStock() {
 }
 async function loadStockTab() {
   STALE.Qoldiq = false;
-  QS.sig = QS.map = QS.ov = QS.ex = QS.sr = null; QS.hist = {};
+  QS.sig = QS.map = QS.ov = QS.ex = QS.sr = QS.exTok = null; QS.exWait = false; QS.hist = {};
   if (QS.detail) QS.detail.data = null;      // ochiq ro'yxat/karta ham yangi filtr va davr bilan qayta olinadi
   renderStock();
 }
@@ -2916,11 +2916,23 @@ async function renderOverview(host) {
   const seq = ++QS.seq;
   if (!QS.ov) {
     host.innerHTML = `<div class="empty">Yuklanmoqda…</div>`;
+    // og'ir qism (yo'lda/zakaz, amallar, kategoriyalar) alohida keladi — sahifa uni kutmay ochiladi
+    QS.ex = null; QS.exWait = true; QS.hist = {};
+    const tok = QS.exTok = {};
+    api('stock/extra', {...stockFilters(), ...stockNorm()}).then(x => x, () => ({})).then(x => {
+      if (tok !== QS.exTok) return;          // filtr o'zgargan — eski javob
+      QS.exWait = false; QS.ex = x;
+      if (QS.ov && QS.view === 'ov' && !QS.detail) {
+        const f = document.activeElement && document.activeElement.id === 'qSrch', y = window.scrollY;
+        renderOverview(host);
+        window.scrollTo(0, y);
+        if (f) { const i = $('qSrch'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+      }
+    });
     try {
-      const [d, x] = await Promise.all([api('stock/overview', {...stockFilters(), ...stockNorm()}),
-        api('stock/extra', {...stockFilters(), ...stockNorm()}).catch(() => null)]);
+      const d = await api('stock/overview', {...stockFilters(), ...stockNorm()});
       if (seq !== QS.seq) return;
-      QS.ov = d; QS.ex = x; QS.hist = {};
+      QS.ov = d;
     } catch (e) { host.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   }
   const d = QS.ov, t = d.total, x = QS.ex || {}, xt = x.total, xw = x.warehouses || {};
@@ -2954,7 +2966,7 @@ async function renderOverview(host) {
       <div class="big">${MQ() ? nf0.format(t.br_stock + t.wh_stock) + ' dona' : smoney(t.br_value + t.wh_value)}</div>
       <div class="g3">${MQ() ? gc('Filiallar', `${nf0.format(t.br_stock)} dona`, smoney(t.br_value)) + gc('Omborlar', `${nf0.format(t.wh_stock)} dona`, smoney(t.wh_value))
         : gc('Filiallar', smoney(t.br_value), `${nf0.format(t.br_stock)} dona · tannarx`) + gc('Omborlar', smoney(t.wh_value), `${nf0.format(t.wh_stock)} dona · A narx×kurs`)}${incCell}</div></div>
-    ${actBlock(d.lists, x.actions, x.zakaz_days)}
+    ${actBlock(x.lists, x.actions, x.zakaz_days)}
     ${catBlock(x.cats)}
     ${foldSec('hist', 'Qoldiq dinamikasi', `${QS.hd || 30} kun · qoldiq va savdo`, '<section class="card dyn mxdaily" id="qHist"></section>')}
     ${foldSec('wh', 'Omborlar', `${whs.length} ta${whs.length ? ' · ' + whs.map(w => esc((w.name || '').replace(/ омбори$/, ''))).join(', ') : ''}`,
@@ -3000,7 +3012,7 @@ function foldWire(host, onOpen) {
 const ACT_T = {zakaz: '🔴 Zakaz kerak', send: '🚚 Ombordan yuborish', move: "↔️ Filialdan filialga", oos: '🚫 OOS',
                over: '📈 Ortiqcha qoldiq', idle: '💤 Harakatsiz qoldiq'};
 function actBlock(l, a, zd) {
-  if (!l && !a) return '';
+  if (!l && !a) return QS.exWait ? foldSec('act', '✅ Bugun qilinadiganlar', 'hisoblanmoqda…', `<div class="card"><div class="empty">Hisoblanmoqda…</div></div>`) : '';
   const row = (k, h, v1, v2) => `<button class="r" data-list="${k}"><span class="a"><b>${ACT_T[k]}</b><span class="h">${h}</span></span><span class="v">${v1}<span class="h">${v2}</span></span></button>`;
   const rs = [];
   if (a) rs.push(row('zakaz', `kelayotgani bilan ham ${zd || 15} kundan kamga yetadi`, `${nf0.format(a.zakaz.positions)} poz`,
@@ -3015,6 +3027,7 @@ function actBlock(l, a, zd) {
 }
 // ---------------------------------------------------------------- kategoriyalar bo'yicha qoldiq
 function catBlock(cs) {
+  if (!cs && QS.exWait) return foldSec('cat', 'Kategoriyalar', 'hisoblanmoqda…', `<div class="card"><div class="empty">Hisoblanmoqda…</div></div>`);
   if (!cs || cs.length < 2) return '';
   const chg = c => c.chg == null || Math.abs(c.chg) < 1 ? '' : `<span class="hint">${c.chg > 0 ? '▲' : '▼'} ${nf0.format(Math.abs(c.chg))}% hafta</span>`;
   // har katakda: asosiy — tanlangan ko'rsatkich (so'm/$ yoki dona), ostida — ikkinchisi
@@ -3112,7 +3125,7 @@ async function stockWhExport(btn, wid) {
 // ---------------------------------------------------------------- amal ro'yxatlari: zakaz · ko'chirish · OOS
 const ACT_TABS = [['zakaz', '🔴 Zakaz'], ['send', '🚚 Yuborish'], ['move', "↔️ Ko'chirish"], ['oos', '🚫 OOS']];
 function actTabs(cur) {
-  const a = QS.ex && QS.ex.actions, l = QS.ov && QS.ov.lists;
+  const a = QS.ex && QS.ex.actions, l = QS.ex && QS.ex.lists;
   const n = k => k === 'send' ? (l ? l.send.positions : null) : (a ? a[k].positions : null);
   return `<div class="qchips qat">${ACT_TABS.map(([k, lb]) => `<button data-at="${k}" aria-pressed="${cur === k}">${lb}${n(k) != null ? ` <b>${nf0.format(n(k))}</b>` : ''}</button>`).join('')}</div>`;
 }
@@ -3243,7 +3256,7 @@ async function renderListView(host, D_) {
   $('qBack').onclick = closeDetail;
   $('qXl').onclick = e => stockExport(e.currentTarget);
   actTabsWire(host, D_);
-  const renorm = () => { saveNorm(); D_.data = null; D_.open = new Set(); D_.show = {}; QS.ov = null; QS.ex = null; renderListView(host, D_); };
+  const renorm = () => { saveNorm(); D_.data = null; D_.open = new Set(); D_.show = {}; QS.ov = null; QS.ex = null; QS.exTok = null; QS.exWait = false; renderListView(host, D_); };
   host.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { if (QS.nd === +b.dataset.nd) return; QS.nd = +b.dataset.nd; renorm(); });
   host.querySelectorAll('[data-td]').forEach(b => b.onclick = () => { if (QS.td === +b.dataset.td) return; QS.td = +b.dataset.td; renorm(); });
   host.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { D_.by = b.dataset.g; D_.open = new Set(); D_.show = {}; renderListView(host, D_); });

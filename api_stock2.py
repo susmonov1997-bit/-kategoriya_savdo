@@ -16,6 +16,7 @@ Ta'riflar (zona = ombor + u ta'minlaydigan filiallar):
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import math
 from collections import defaultdict
@@ -166,29 +167,28 @@ def build_actions(br_rows, wh_rows, prod: dict, meta: dict, zone_sales: dict | N
             "zakaz_days": ZAKAZ_DAYS, "donor_days": DONOR_DAYS, "norm_days": norm_days, "send_days": trig_days}
 
 
-async def actions_data(con, f, cats, attrs, norm_days: int, trig_days: int) -> dict:
-    sn = await snapshots(con, f.date_to)
-    if not sn["b"] and not sn["w"]:
-        return {"snap": None}
-    meta = {"branches": {r["id"]: dict(r) for r in await con.fetch(
-                """SELECT b.id, b.name, b.warehouse_id, b.region_id, rg.name region
-                   FROM branches b JOIN regions rg ON rg.id = b.region_id""")},
-            "wh": {r["id"]: r["name"] for r in await con.fetch("SELECT id, name FROM warehouses")}}
-    br_rows, wh_rows, prod, zs = await S._sku_level(con, f, cats, attrs, sn)
-    pids = list({r["product_id"] for r in br_rows} | {r["product_id"] for r in wh_rows})
-    tr, op = await _incoming(con, pids)
-    out = build_actions(br_rows, wh_rows, prod, meta, zs, tr, op, norm_days, trig_days)
-    out["snap"] = {k: (v.isoformat() if v else None) for k, v in sn.items()}
-    return out
+async def _inc_all(request: Request, user: User, f: StockReq) -> dict:
+    """Filtrdagi barcha tovarlar bo'yicha yo'lda / ochiq zakaz — keshlanadi (extra va amallar uchun umumiy)."""
+    async def run():
+        async with request.app.state.pool.acquire() as con:
+            cats, attrs = await _ctx(con, f, user)
+            tr, op = await _incoming(con, await _pids(con, f, cats, attrs))
+            ship_last = await con.fetchval("SELECT max(doc_date) FROM sup_ship")
+        return {"t": tr, "o": op, "ship_last": ship_last}
+    payload = {**f.model_dump(mode="json", include=S._SK), "today": _today().isoformat()}
+    return await _M().cached(request, user, "stock_inc", payload, run)
 
 
 async def _actions(request: Request, user: User, f: StockReq) -> dict:
     nd, td = f.norm_days, f.trig_days
 
     async def run():
-        async with request.app.state.pool.acquire() as con:
-            cats, attrs = await _ctx(con, f, user)
-            return await actions_data(con, f, cats, attrs, nd, td)
+        x, inc = await asyncio.gather(S.sku_data(request, user, f), _inc_all(request, user, f))
+        if not x:
+            return {"snap": None}
+        out = build_actions(x["br"], x["wh"], x["prod"], x["meta"], x["zs"], inc["t"], inc["o"], nd, td)
+        out["snap"] = {k: (v.isoformat() if v else None) for k, v in x["sn"].items()}
+        return out
     payload = {**f.model_dump(mode="json", include=S._SK), "nd": nd, "td": td, "today": _today().isoformat()}
     return await _M().cached(request, user, "stock_actions", payload, run)
 
@@ -232,10 +232,10 @@ async def stock_extra(req: StockReq, request: Request, user: User = Depends(curr
         return {"snap": base["snap"], "warehouses": {}, "total": None, "cats": [], "actions": None}
 
     async def run():
+        inc = await _inc_all(request, user, req)
+        tr, op = inc["t"], inc["o"]
         async with request.app.state.pool.acquire() as con:
             cats, attrs = await _ctx(con, req, user)
-            pids = await _pids(con, req, cats, attrs)
-            tr, op = await _incoming(con, pids)
             sn = await snapshots(con, req.date_to)
             no_wh = bool(req.region_ids or req.cluster_ids or req.branch_ids)
             pb = await _cat_prev(con, req, cats, attrs, sn["pb"], "stock_branch")
@@ -246,9 +246,11 @@ async def stock_extra(req: StockReq, request: Request, user: User = Depends(curr
             for (wid, _), v in op.items():
                 wt[wid][1] += v
             return {"wt": {str(k): v for k, v in wt.items()}, "pb": pb, "pw": pw, "no_wh": no_wh,
-                    "has_prev": bool(sn["pb"] or sn["pw"]), "ship_last": await con.fetchval("SELECT max(doc_date) FROM sup_ship")}
+                    "has_prev": bool(sn["pb"] or sn["pw"]), "ship_last": inc["ship_last"]}
     payload = {**req.model_dump(mode="json", include=S._SK), "today": _today().isoformat()}
-    x = await _M().cached(request, user, "stock_extra", payload, run)
+    # og'ir qismlar parallel: kategoriya/yo'lda, amallar (zakaz · ko'chirish · OOS), ro'yxatlar (yuborish · ortiqcha · harakatsiz)
+    x, acts, lists = await asyncio.gather(_M().cached(request, user, "stock_extra", payload, run),
+                                          _actions(request, user, req), S._lists(request, user, req))
     meta, rate = base["meta"], base.get("rate") or 0
     wt = x["wt"]
     # omborlar: yo'lda / zakazda / kelgani bilan
@@ -311,9 +313,9 @@ async def stock_extra(req: StockReq, request: Request, user: User = Depends(curr
                          "sales_day": z["a"] / WINDOW,
                          "chg": _r((stock / prev - 1) * 100) if x["has_prev"] and prev > 0 else None})
     cats_out.sort(key=lambda r: -r["value"])
-    acts = await _actions(request, user, req)
     return {"snap": base["snap"], "warehouses": warehouses, "total": total, "cats": cats_out,
-            "actions": acts.get("summary"), "zakaz_days": ZAKAZ_DAYS, "ship_last": x["ship_last"]}
+            "actions": acts.get("summary"), "lists": lists.get("summary"), "zakaz_days": ZAKAZ_DAYS,
+            "ship_last": x["ship_last"]}
 
 
 # ---------------------------------------------------------------------------

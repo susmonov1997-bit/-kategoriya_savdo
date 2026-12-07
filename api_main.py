@@ -672,6 +672,7 @@ async def _plan(request: Request, year: int | None = None, user: User = Depends(
 _CACHE: "OrderedDict[str, object]" = OrderedDict()
 _CACHE_MAX = 600
 _CACHE_VER = {"v": None}
+_INFLIGHT: "dict[str, asyncio.Future]" = {}
 
 
 async def cached(request: Request, user: User, name: str, payload, fn):
@@ -685,7 +686,20 @@ async def cached(request: Request, user: User, name: str, payload, fn):
     if hit is not None:
         _CACHE.move_to_end(key)
         return hit
-    res = await fn()
+    # bir xil so'rov hozir hisoblanayotgan bo'lsa — kutiladi (ikki marta hisoblanmaydi: masalan, overview va extra
+    # bir vaqtda stock_base'ni so'raydi)
+    run = _INFLIGHT.get(key)
+    if run is not None:
+        return await asyncio.shield(run)
+    run = asyncio.ensure_future(fn())
+    _INFLIGHT[key] = run
+    try:
+        res = await asyncio.shield(run)
+    finally:
+        if run.done():
+            _INFLIGHT.pop(key, None)
+        else:       # chaqiruvchi bekor qilindi — hisob davom etadi, tugaganda kalit o'chadi
+            run.add_done_callback(lambda _t, k=key: _INFLIGHT.pop(k, None))
     if _CACHE_VER["v"] == ver:
         _CACHE[key] = res
         while len(_CACHE) > _CACHE_MAX:
