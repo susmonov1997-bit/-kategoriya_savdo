@@ -785,3 +785,17 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .qbtn2{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
 .qbtn2 button{border:1px solid var(--line);border-radius:999px;background:var(--card);font:600 12px var(--font);padding:5px 10px;color:var(--ink)}
 .qat{flex-wrap:wrap}.qat button b{font-weight:800}
+
+/* yig'iladigan bo'limlar */
+.sec.qfold{border:0;background:transparent;font:inherit;color:inherit;width:100%;text-align:left;cursor:pointer;padding:0}
+.sec.qfold h2 .ar{display:inline-block;width:14px;color:var(--muted)}
+.qfb{display:flex;flex-direction:column;gap:10px}
+.qwsr{display:flex;justify-content:space-between;align-items:center}
+.qcg .cg{grid-template-columns:minmax(0,1fr) 70px 70px 40px}
+.qcg .cg>span:nth-child(2),.qcg .cg>span:nth-child(3){display:flex;flex-direction:column;align-items:flex-end}
+.qcg .cg small{font-size:10.5px;color:var(--muted)}
+.qcg .cg.tot{background:var(--card-2);font-weight:700}
+.sec.qfold{margin-top:8px;align-items:center;min-height:32px}
+.sec.qfold .hint{text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;font-size:12px}
+.sec.qfold h2{white-space:nowrap}
+.qwx .btn{flex:0 0 auto;padding-left:18px;padding-right:18px}

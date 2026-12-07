@@ -306,6 +306,7 @@ async def stock_extra(req: StockReq, request: Request, user: User = Depends(curr
             continue
         prev = (x["pb"].get(c, x["pb"].get(str(c))) or 0) + (x["pw"].get(c, x["pw"].get(str(c))) or 0)
         cats_out.append({"id": c, "name": meta["cats"].get(c), "stock": stock, "br": z["bq"], "wh": z["wq"],
+                         "br_value": z["bv"], "wh_value": z["wv"],
                          "value": z["bv"] + z["wv"], "days": _r(_days_eff(stock, qs, qs7)), "oos": z["oos"],
                          "sales_day": z["a"] / WINDOW,
                          "chg": _r((stock / prev - 1) * 100) if x["has_prev"] and prev > 0 else None})
@@ -474,20 +475,13 @@ SELECT warehouse_id, product_id, sum(qty)::float8 q FROM stock_wh WHERE snap_dat
 
 # ---------------------------------------------------------------------------
 class WhReq(StockReq):
-    wid: int
+    wid: int | None = None      # None — hamma omborlar (har biri alohida varaq + umumiy varaq)
 
 
-async def wh_xlsx(con, f, cats, attrs, wid: int) -> tuple[bytes, str] | None:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    sn = await snapshots(con, f.date_to)
-    if not sn["b"] and not sn["w"]:
-        return None
+async def _wh_rows(con, f, cats, attrs, sn: dict, wid: int):
+    """Bitta ombor zonasi: filiallar ro'yxati va SKU qatorlari (ombor qoldig'i, filiallar qoldig'i, savdo)."""
+    import json
     ls = sn["sales_to"]
-    wname = await con.fetchval("SELECT name FROM warehouses WHERE id = $1", wid)
-    if not wname:
-        return None
     s0 = _SQL(f, cats, attrs)
     w0 = s0.ctes()
     W0 = s0.p(wid)
@@ -512,40 +506,94 @@ SELECT pd.product_id, pd.pname, pd.brand, pd.cname, coalesce(wq.q, 0)::float8 wq
        (SELECT json_object_agg(st.branch_id, st.qty) FROM st WHERE st.product_id = pd.product_id) bq
 FROM ids JOIN pd USING (product_id) LEFT JOIN wq USING (product_id) LEFT JOIN sl USING (product_id)
 ORDER BY pd.cname, pd.brand, pd.pname""", *s.params)
-    import json
-    tr, op = await _incoming(con, [r["product_id"] for r in rows])
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "SKU x filiallar"
-    head = ["Kategoriya", "Brend", "Tovar ID", "Tovar", "Omborda", "Yo'lda", "Zakazda", "Filiallarda", "Savdo, dona/kun",
-            "Kunga yetadi (zona)", "Kelgani bilan, kun"] + [b["name"] for b in brs]
-    ws.append(head)
-    hf, hfont = PatternFill("solid", fgColor="1F6E43"), Font(bold=True, color="FFFFFF")
-    for c in ws[1]:
-        c.fill, c.font, c.alignment = hf, hfont, Alignment(vertical="center", wrap_text=True)
-    red, yel = PatternFill("solid", fgColor="FCE8E8"), PatternFill("solid", fgColor="FFF3D6")
+    out = []
     for r in rows:
         bq = {int(k): v for k, v in (json.loads(r["bq"]) if r["bq"] else {}).items()}
-        tot_b = sum(bq.values())
-        t, o = tr.get((wid, r["product_id"]), 0.0), op.get((wid, r["product_id"]), 0.0)
-        d = _days_eff(tot_b + r["wq"], r["q"], r["q7"])
-        di = _days_eff(tot_b + r["wq"] + t + o, r["q"], r["q7"])
-        ws.append([r["cname"], r["brand"], r["product_id"], r["pname"], round(r["wq"]), round(t) or None, round(o) or None,
-                   round(tot_b), round(r["q"] / WINDOW, 2), _r(d), _r(di)] + [round(bq[b["id"]]) if bq.get(b["id"]) else None for b in brs])
+        out.append({"pid": r["product_id"], "name": r["pname"], "brand": r["brand"], "cat": r["cname"], "wq": r["wq"],
+                    "q": r["q"], "q7": r["q7"], "bq": bq, "tb": sum(bq.values())})
+    return list(brs), out
+
+
+async def wh_xlsx(con, f, cats, attrs, wid: int | None) -> tuple[bytes, str] | None:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    sn = await snapshots(con, f.date_to)
+    if not sn["b"] and not sn["w"]:
+        return None
+    whn = {r["id"]: r["name"] for r in await con.fetch("SELECT id, name FROM warehouses ORDER BY name")}
+    if wid is not None:
+        if wid not in whn:
+            return None
+        wids = [wid]
+    else:
+        s0 = _SQL(f, cats, attrs)
+        w0 = s0.ctes()
+        have = {r[0] for r in await con.fetch(f"WITH {w0} SELECT DISTINCT warehouse_id FROM bb WHERE warehouse_id IS NOT NULL "
+                                             f"AND EXISTS (SELECT 1 FROM pd LIMIT 1)", *s0.params)}
+        wids = [k for k in whn if k in have]
+    data = {k: await _wh_rows(con, f, cats, attrs, sn, k) for k in wids}
+    tr, op = await _incoming(con, list({x["pid"] for _, rows in data.values() for x in rows}))
+    hf, hfont = PatternFill("solid", fgColor="1F6E43"), Font(bold=True, color="FFFFFF")
+    red, yel = PatternFill("solid", fgColor="FCE8E8"), PatternFill("solid", fgColor="FFF3D6")
+    BASE = ["Kategoriya", "Brend", "Tovar ID", "Tovar", "Omborda", "Yo'lda", "Zakazda", "Filiallarda", "Savdo, dona/kun",
+            "Kunga yetadi (zona)", "Kelgani bilan, kun"]
+    BW = [16, 12, 10, 42, 9, 8, 8, 10, 10, 11, 11]
+
+    def head(ws, cols):
+        ws.append(cols)
+        for c in ws[1]:
+            c.fill, c.font, c.alignment = hf, hfont, Alignment(vertical="center", wrap_text=True)
+
+    def base_vals(k, x):
+        t, o = tr.get((k, x["pid"]), 0.0), op.get((k, x["pid"]), 0.0)
+        d = _days_eff(x["tb"] + x["wq"], x["q"], x["q7"])
+        di = _days_eff(x["tb"] + x["wq"] + t + o, x["q"], x["q7"])
+        return [x["cat"], x["brand"], x["pid"], x["name"], round(x["wq"]), round(t) or None, round(o) or None,
+                round(x["tb"]), round(x["q"] / WINDOW, 2), _r(d), _r(di)], di
+
+    def mark(ws, col, di):
         if di is not None and di < 7:
-            ws.cell(ws.max_row, 11).fill = red
+            ws.cell(ws.max_row, col).fill = red
         elif di is not None and di < ZAKAZ_DAYS:
-            ws.cell(ws.max_row, 11).fill = yel
-    for i, wd in enumerate([16, 12, 10, 42, 9, 8, 8, 10, 10, 11, 11] + [9] * len(brs), 1):
-        ws.column_dimensions[get_column_letter(i)].width = wd
-    for i in range(12, 12 + len(brs)):
-        ws.cell(1, i).alignment = Alignment(text_rotation=90, vertical="bottom")
-    ws.row_dimensions[1].height = 120
-    ws.freeze_panes = "E2"
-    ws.auto_filter.ref = ws.dimensions
+            ws.cell(ws.max_row, col).fill = yel
+
+    wb = Workbook()
+    first = True
+    if len(wids) > 1:          # hamma omborlar bitta varaqda (Ombor ustuni bilan) — filtr va yig'ma jadval uchun
+        ws = wb.active
+        ws.title = "Hamma omborlar"
+        first = False
+        head(ws, ["Ombor"] + BASE)
+        for k in wids:
+            for x in data[k][1]:
+                vals, di = base_vals(k, x)
+                ws.append([whn[k]] + vals)
+                mark(ws, 12, di)
+        for i, wd in enumerate([18] + BW, 1):
+            ws.column_dimensions[get_column_letter(i)].width = wd
+        ws.freeze_panes = "F2"
+        ws.auto_filter.ref = ws.dimensions
+    for k in wids:
+        brs, rows = data[k]
+        ws = wb.active if first else wb.create_sheet()
+        first = False
+        ws.title = whn[k].replace(" омбори", "")[:31]
+        head(ws, BASE + [b["name"] for b in brs])
+        for x in rows:
+            vals, di = base_vals(k, x)
+            ws.append(vals + [round(x["bq"][b["id"]]) if x["bq"].get(b["id"]) else None for b in brs])
+            mark(ws, 11, di)
+        for i, wd in enumerate(BW + [9] * len(brs), 1):
+            ws.column_dimensions[get_column_letter(i)].width = wd
+        for i in range(12, 12 + len(brs)):
+            ws.cell(1, i).alignment = Alignment(text_rotation=90, vertical="bottom")
+        ws.row_dimensions[1].height = 120
+        ws.freeze_panes = "E2"
+        ws.auto_filter.ref = ws.dimensions
     buf = io.BytesIO()
     wb.save(buf)
-    short = wname.replace(" омбори", "")
+    short = whn[wid].replace(" омбори", "") if wid is not None else "hamma_omborlar"
     return buf.getvalue(), f"Qoldiq_{short}_{(sn['b'] or sn['w']):%d.%m.%Y}.xlsx"
 
 
