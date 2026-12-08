@@ -27,7 +27,11 @@ def _metric(v) -> str | None:
     s = _k(v)
     if "variant" in s or "sku" in s or "soni" in s:
         return "ox_sku"
-    if "qoldiq" in s or "$" in s or "usd" in s:
+    if "boshqa" in s or "joyda" in s:
+        return "ox_musd"
+    if "toza" in s:
+        return "ox_tusd"
+    if "qoldiq" in s or "$" in s or "usd" in s or "nematritsa" in s:
         return "ox_usd"
     return None
 

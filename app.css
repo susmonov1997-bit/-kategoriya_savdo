@@ -950,3 +950,31 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .ulseg button{padding-top:3px}
 #mxView button{padding-top:3px}
 .tmsdr .tmsact{display:flex;gap:6px;flex-wrap:wrap;width:100%}.tmsdr .tmsact input{flex:1 1 140px;min-width:0;width:auto}.tmsdr .tmsact .pkgo{flex:0 0 auto}.tmsdr .a{flex:1;min-width:0}
+/* KPI — yangi karta, kunlik o'zgarish, mas'ul, hozirgi holat */
+.kc2{gap:7px}
+.kc2 .n3{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.kc2 .n3>span{padding:5px 8px;display:flex;flex-direction:column;font-size:10.5px;color:var(--muted);min-width:0}
+.kc2 .n3>span+span{border-left:1px solid var(--line)}.kc2 .n3 b{font-size:14.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kc2 .n3 .cur{background:var(--card-2)}
+.kday{display:flex;align-items:center;gap:8px;border-radius:10px;padding:6px 9px;font-size:11.5px;background:var(--card-2)}
+.kday.bad{background:color-mix(in srgb,var(--bad) 9%,var(--card))}.kday.good{background:color-mix(in srgb,var(--good) 10%,var(--card))}
+.kday .d{font-size:16px;font-weight:800;white-space:nowrap}.kday.bad .d{color:var(--bad)}.kday.good .d{color:var(--good)}.kday.nil .d{color:var(--muted)}
+.kday .x{color:var(--muted);flex:1;min-width:0;line-height:1.35}.kday .x b{color:var(--ink)}
+.kspark{width:84px;height:28px;flex:0 0 auto}
+.kgap{font-size:11.5px;color:var(--muted);line-height:1.4}
+.bd{color:var(--bad)}.gd{color:var(--good)}.mu{color:var(--muted)}
+.kown{background:var(--card);box-shadow:var(--shadow);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.kown .r{display:grid;grid-template-columns:minmax(0,1fr) 40px 52px 64px;gap:4px;padding:9px 12px;border:0;border-top:1px solid var(--line);background:transparent;font:inherit;font-size:12.5px;color:var(--ink);text-align:left;align-items:center;width:100%}
+.kown .r.h{background:var(--card-2);font-size:10.5px;color:var(--muted);font-weight:600;border-top:0}
+.kown .r>span:not(:first-child){text-align:right;display:flex;flex-direction:column;align-items:flex-end}
+.kown .r small{display:block;font-size:10.5px;color:var(--muted)}.kown .r small.gd{color:var(--good)}.kown .r small.bd{color:var(--bad)}
+.kf2 .tb{display:grid;grid-template-columns:minmax(0,1fr) 92px 92px;gap:6px;font-size:12.5px;padding:7px 0;border:0;border-top:1px solid var(--line);background:transparent;font-family:inherit;color:var(--ink);text-align:left;width:100%;align-items:center}
+.kf2 .tb>span{display:flex;flex-direction:column;min-width:0}.kf2 .tb>span:not(:first-child){align-items:flex-end;text-align:right}
+.kf2 .tb.h{font-size:10.5px;color:var(--muted);font-weight:600;border-top:0;padding-top:0}
+.kf2 .tb.t{background:var(--card-2);margin:0 -12px -11px;padding:8px 12px;border-radius:0 0 14px 14px;width:auto}
+.kf2 small{font-size:10.5px}
+.kb2 .tb{display:grid;grid-template-columns:minmax(0,1fr) 62px 62px 62px;gap:4px;font-size:12px;padding:6px 0;border-top:1px solid var(--line);align-items:center}
+.kb2 .tb>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kb2 .tb>span:not(:first-child){text-align:right}.kb2 .tb.h{font-size:10.5px;color:var(--muted);font-weight:600;border-top:0;padding-top:0}
+.kbars{width:100%;height:140px;display:block}
+.sheet .gsw{align-self:flex-start;flex-wrap:wrap}

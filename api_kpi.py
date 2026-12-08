@@ -31,7 +31,10 @@ from api_auth import User, allowed_categories, current_user
 
 router = APIRouter(prefix="/api/kpi")
 
-METRICS = {"ox_usd": "Nematritsa qoldiq, $", "ox_sku": "Toza nematritsa variant soni"}
+METRICS = {"ox_usd": "Nematritsa qoldiq, $ (hammasi)", "ox_tusd": "Toza nematritsa, $",
+           "ox_musd": "Boshqa joyda matritsada, $", "ox_sku": "Toza nematritsa variant soni"}
+# faqat «Hozirgi holat»da (KPI emas): boshqa joyda matritsadagi variantlar soni
+ALL_VALS = ("ox_usd", "ox_tusd", "ox_musd", "ox_sku", "ox_msku")
 SCOPES = {"b": "Filiallar", "w": "Omborlar", "a": "Filial + ombor"}
 GOALS = {"value": "Oy oxiridagi qiymat", "pct": "% kamayish"}
 
@@ -120,16 +123,21 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
                                                                     "w": dw[-1].isoformat() if dw else None}}
     for c in cats:
         for sc in ("b", "w", "a"):
-            usd, sku = [], []
+            V = {k: [] for k in ALL_VALS}
             for d in tl:
                 pb = S.get(("b", at(db, d), c), {}) if sc in ("b", "a") else {}
                 pw = S.get(("w", at(dw, d), c), {}) if sc in ("w", "a") else {}
-                usd.append(sum(pb.values()) + sum(pw.values()))
                 zb = Z.get(("b", at(db, d), c), set()) if sc in ("b", "a") else set()
                 zw = Z.get(("w", at(dw, d), c), set()) if sc in ("w", "a") else set()
-                sku.append(len(zb | zw))
-            out["vals"][(c, sc, "ox_usd")] = usd
-            out["vals"][(c, sc, "ox_sku")] = sku
+                tot = sum(pb.values()) + sum(pw.values())
+                tz = sum(v for k, v in pb.items() if k in zb) + sum(v for k, v in pw.items() if k in zw)
+                V["ox_usd"].append(tot)
+                V["ox_tusd"].append(tz)
+                V["ox_musd"].append(tot - tz)
+                V["ox_sku"].append(len(zb | zw))
+                V["ox_msku"].append(len((set(pb) - zb) | (set(pw) - zw)))
+            for k, v in V.items():
+                out["vals"][(c, sc, k)] = v
     out["_S"], out["_Z"], out["_db"], out["_dw"], out["_tl"] = S, Z, db, dw, tl
     return out
 
@@ -158,21 +166,30 @@ def evaluate(item: dict, mv: dict, m0: date) -> dict:
         st = "on"
     else:
         st = "behind"
+    # kunlik: oxirgi ikki qoldiq sanasi orasidagi o'zgarish; 7 kunlik o'rtacha; qolgan kunlarda kuniga kerak
+    prev = v[-2] if len(v) > 1 else None
+    i7 = max(0, len(v) - 8)
+    span = max(1, (tl[-1] - tl[i7]).days)
+    left = max(1, (m1 - last).days)
     return {"start": start, "cur": cur, "target": target, "exp": exp, "pct": max(0.0, min(100.0, done)),
+            "prev": prev, "prev_date": tl[-2].isoformat() if len(tl) > 1 else None,
+            "dd": None if prev is None else cur - prev, "avg7": (cur - v[i7]) / span if len(v) > 1 else None,
+            "need_day": (target - cur) / left if cur > target and not closed else 0.0, "left": 0 if closed else left,
+            "gap": cur - exp, "spark": v[-31:],
             "exp_pct": frac * 100, "status": st, "start_date": tl[0].isoformat(), "cur_date": last.isoformat(),
-            "day_need": (cur - target) / max(1, (m1 - last).days) if cur > target and not closed else 0,
+            "day_need": (cur - target) / left if cur > target and not closed else 0,
             "other": {sc: (mv["vals"].get((item["category_id"], sc, item["metric"])) or [None])[-1] for sc in ("b", "w", "a")}}
 
 
 async def _items(con, m0: date, user: User) -> list[dict]:
     ok = await _cats_ok(user)
-    rows = await con.fetch("""SELECT k.*, c.name cat FROM kpi_items k JOIN categories c ON c.id = k.category_id
-                              WHERE k.month = $1 ORDER BY c.name, k.metric, k.scope""", m0)
+    rows = await con.fetch("""SELECT k.*, c.name cat, COALESCE(c.owner, '') owner FROM kpi_items k
+                              JOIN categories c ON c.id = k.category_id WHERE k.month = $1 ORDER BY c.name, k.metric, k.scope""", m0)
     return [dict(r) for r in rows if ok is None or r["category_id"] in ok]
 
 
 def _pub(it: dict) -> dict:
-    return {"id": it["id"], "category_id": it["category_id"], "cat": it["cat"], "metric": it["metric"],
+    return {"id": it["id"], "category_id": it["category_id"], "cat": it["cat"], "owner": it.get("owner") or "", "metric": it["metric"],
             "metric_name": METRICS[it["metric"]], "scope": it["scope"], "scope_name": SCOPES[it["scope"]],
             "goal_type": it["goal_type"], "goal": float(it["goal"]), "note": it["note"],
             "updated_at": it["updated_at"].isoformat() if it.get("updated_at") else None}
@@ -209,12 +226,95 @@ class ItemReq(BaseModel):
     id: int
 
 
+def _at(dates: list, d):
+    prev = [x for x in dates if x <= d]
+    return prev[-1] if prev else (dates[0] if dates else None)
+
+
+def pid_vals(mv: dict, cat: int, scope: str, metric: str, d) -> dict:
+    """Shu kun, shu kategoriya va joyda: {tovar: qiymat} — ko'rsatkichga mos (usd yoki 1 — variant)."""
+    S, Z, db, dw = mv["_S"], mv["_Z"], mv["_db"], mv["_dw"]
+    out: dict = defaultdict(float)
+    for kind, dates, on in (("b", db, scope in ("b", "a")), ("w", dw, scope in ("w", "a"))):
+        if not on or not dates:
+            continue
+        dd = _at(dates, d)
+        p, z = S.get((kind, dd, cat), {}), Z.get((kind, dd, cat), set())
+        for k, v in p.items():
+            tz = k in z
+            if metric == "ox_usd" or (metric == "ox_tusd" and tz) or (metric == "ox_musd" and not tz):
+                out[k] += v
+            elif metric == "ox_sku" and tz:
+                out[k] = 1.0
+            elif metric == "ox_msku" and not tz:
+                out[k] = 1.0
+    return out
+
+
+async def place_vals(con, mv: dict, cat: int, scope: str, metric: str, d) -> dict:
+    """Joy kesimida (filial / ombor): shu tovarlar to'plami bo'yicha qiymat. {nom: qiymat}."""
+    from api_matrix import USD_MAX_UNIT, _ver_for
+    db, dw = mv["_db"], mv["_dw"]
+    out: dict = {}
+    for kind, dates, on in (("b", db, scope in ("b", "a")), ("w", dw, scope in ("w", "a"))):
+        if not on or not dates:
+            continue
+        dd = _at(dates, d)
+        pids = list(pid_vals(mv, cat, kind, metric, d))
+        if not pids:
+            continue
+        ver = await _ver_for(con, dd)
+        rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to", dd) or 0) or 1
+        cnt = metric in ("ox_sku", "ox_msku")
+        if kind == "b":
+            rows = await con.fetch("""SELECT b.name, sum(COALESCE(s.cost_uzs, 0))::float8 / $4 v, count(DISTINCT s.product_id) n
+                FROM stock_branch s JOIN branches b ON b.id = s.branch_id
+                WHERE s.snap_date = $1 AND s.qty > 0 AND s.product_id = ANY($2::bigint[])
+                  AND NOT EXISTS (SELECT 1 FROM matrix_hist h WHERE h.ver = $3 AND h.branch_id = s.branch_id AND h.product_id = s.product_id)
+                GROUP BY 1""", dd, pids, ver, rate)
+        else:
+            rows = await con.fetch(f"""WITH wmx AS MATERIALIZED (SELECT DISTINCT b.warehouse_id, h.product_id FROM matrix_hist h
+                    JOIN branches b ON b.id = h.branch_id WHERE h.ver = $3 AND b.warehouse_id IS NOT NULL)
+                SELECT w.name, sum(CASE WHEN s.value_usd / s.qty > {USD_MAX_UNIT} THEN s.value_usd / $4 ELSE s.value_usd END)::float8 v,
+                       count(DISTINCT s.product_id) n
+                FROM stock_wh s JOIN warehouses w ON w.id = s.warehouse_id
+                WHERE s.snap_date = $1 AND s.qty > 0 AND s.product_id = ANY($2::bigint[])
+                  AND NOT EXISTS (SELECT 1 FROM wmx WHERE wmx.warehouse_id = s.warehouse_id AND wmx.product_id = s.product_id)
+                GROUP BY 1""", dd, pids, ver, rate)
+        for r in rows:
+            out[r["name"]] = out.get(r["name"], 0) + (r["n"] if cnt else (r["v"] or 0))
+    return out
+
+
+async def breakdown(con, mv: dict, cat: int, scope: str, metric: str, d0, d1, places: bool = True) -> dict:
+    """Ikki sana (kecha va bugun yoki oy boshi va bugun) bo'yicha: brend, joy, SKU — [nom, oldin, hozir, farq]."""
+    a, b = pid_vals(mv, cat, scope, metric, d0), pid_vals(mv, cat, scope, metric, d1)
+    pids = list(set(a) | set(b))
+    info = {r["product_id"]: r for r in await con.fetch(
+        "SELECT product_id, name, COALESCE(brand, '—') brand FROM products WHERE product_id = ANY($1::bigint[])", pids)}
+    br: dict = defaultdict(lambda: [0.0, 0.0])
+    for k, v in a.items():
+        br[info[k]["brand"] if k in info else "—"][0] += v
+    for k, v in b.items():
+        br[info[k]["brand"] if k in info else "—"][1] += v
+    def rows(m, lim=30):
+        L = [[k, x[0], x[1], x[1] - x[0]] for k, x in m.items() if x[0] or x[1]]
+        L.sort(key=lambda r: (-abs(r[3]), -r[2]))
+        return L[:lim]
+    sku = {f"{info[k]['name'] if k in info else 'ID ' + str(k)}": [a.get(k, 0.0), b.get(k, 0.0)] for k in pids}
+    out = {"brand": rows(br), "sku": rows(sku, 40)}
+    if places:
+        pa, pb = await place_vals(con, mv, cat, scope, metric, d0), await place_vals(con, mv, cat, scope, metric, d1)
+        out["place"] = rows({k: [pa.get(k, 0.0), pb.get(k, 0.0)] for k in set(pa) | set(pb)}, 40)
+    return out
+
+
 @router.post("/item")
 async def kpi_item(req: ItemReq, request: Request, user: User = Depends(current_user)):
     async def run():
         async with request.app.state.pool.acquire() as con:
-            r = await con.fetchrow("""SELECT k.*, c.name cat FROM kpi_items k JOIN categories c ON c.id = k.category_id
-                                      WHERE k.id = $1""", req.id)
+            r = await con.fetchrow("""SELECT k.*, c.name cat, COALESCE(c.owner, '') owner FROM kpi_items k
+                                      JOIN categories c ON c.id = k.category_id WHERE k.id = $1""", req.id)
             ok = await _cats_ok(user)
             if not r or (ok is not None and r["category_id"] not in ok):
                 raise HTTPException(404, "KPI topilmadi")
@@ -222,49 +322,45 @@ async def kpi_item(req: ItemReq, request: Request, user: User = Depends(current_
             m0 = it["month"]
             mv = await month_values(con, m0, [it["category_id"]])
             ev = evaluate(it, mv, m0)
-            S, Z, db, dw, tl = mv["_S"], mv["_Z"], mv["_db"], mv["_dw"], mv["_tl"]
-            brands = []
-            if tl:
-                def at(dates, d):
-                    prev = [x for x in dates if x <= d]
-                    return prev[-1] if prev else (dates[0] if dates else None)
-
-                def pset(d):
-                    pb = S.get(("b", at(db, d), it["category_id"]), {}) if it["scope"] in ("b", "a") else {}
-                    pw = S.get(("w", at(dw, d), it["category_id"]), {}) if it["scope"] in ("w", "a") else {}
-                    m = defaultdict(float)
-                    for x in (pb, pw):
-                        for k, v in x.items():
-                            m[k] += v
-                    return m
-                def zset(d):
-                    zb = Z.get(("b", at(db, d), it["category_id"]), set()) if it["scope"] in ("b", "a") else set()
-                    zw = Z.get(("w", at(dw, d), it["category_id"]), set()) if it["scope"] in ("w", "a") else set()
-                    return zb | zw
-                p0, p1 = pset(tl[0]), pset(tl[-1])
-                z0, z1 = zset(tl[0]), zset(tl[-1])
-                pids = list(set(p0) | set(p1))
-                br = {x["product_id"]: x["brand"] for x in await con.fetch(
-                    "SELECT product_id, COALESCE(brand, '—') brand FROM products WHERE product_id = ANY($1::bigint[])", pids)}
-                agg = defaultdict(lambda: [0.0, 0.0, 0, 0])
-                for k, v in p0.items():
-                    a = agg[br.get(k, "—")]
-                    a[0] += v
-                    a[2] += k in z0
-                for k, v in p1.items():
-                    a = agg[br.get(k, "—")]
-                    a[1] += v
-                    a[3] += k in z1
-                key = 1 if it["metric"] == "ox_usd" else 3
-                brands = sorted(({"brand": b, "usd0": a[0], "usd1": a[1], "sku0": a[2], "sku1": a[3]} for b, a in agg.items()
-                                 if key == 1 or a[2] or a[3]),
-                                key=lambda x: -(x["usd1"] if key == 1 else x["sku1"]))[:15]
+            tl = mv["_tl"]
+            bd = {}
+            if len(tl) > 1:
+                bd = await breakdown(con, mv, it["category_id"], it["scope"], it["metric"], tl[-2], tl[-1])
             v = mv["vals"].get((it["category_id"], it["scope"], it["metric"])) or []
-            by = await con.fetchval("SELECT COALESCE(NULLIF(trim(concat(first_name, ' ', last_name)), ''), username) FROM users WHERE tg_id = $1",
-                                    it["updated_by"] or it["created_by"]) if (it["updated_by"] or it["created_by"]) else None
+            uid = it["updated_by"] or it["created_by"]
+            by = await con.fetchval("SELECT COALESCE(NULLIF(trim(concat(first_name, ' ', last_name)), ''), username) FROM users "
+                                    "WHERE tg_id = $1", uid) if uid else None
         return {**_pub(it), **ev, "month": m0.isoformat()[:7], "days": (month_end(m0) - m0).days + 1,
-                "series": [{"date": d.isoformat(), "v": x} for d, x in zip(tl, v)], "brands": brands, "by": by}
+                "series": [{"date": d.isoformat(), "v": x} for d, x in zip(tl, v)], "bd": bd, "by": by}
     return await _M().cached(request, user, "kpi_item", {"id": req.id}, run)
+
+
+class CatReq(MonthReq):
+    category_id: int
+    scope: Literal["b", "w", "a"] = "b"
+    cmp: Literal["day", "month"] = "day"
+
+
+@router.post("/cat")
+async def kpi_cat(req: CatReq, request: Request, user: User = Depends(current_user)):
+    """«Hozirgi holat»da kategoriya: toza va boshqa joyda matritsada — brend va SKU kesimida (kecha yoki oy boshi → bugun)."""
+    m0 = month_of(req.month)
+
+    async def run():
+        async with request.app.state.pool.acquire() as con:
+            ok = await _cats_ok(user)
+            if ok is not None and req.category_id not in ok:
+                raise HTTPException(404, "Kategoriya topilmadi")
+            mv = await month_values(con, m0, [req.category_id])
+            tl = mv["_tl"]
+            if not tl:
+                return {"dates": []}
+            d0 = tl[-2] if req.cmp == "day" and len(tl) > 1 else tl[0]
+            out = {"dates": [d0.isoformat(), tl[-1].isoformat()]}
+            for k, met in (("toza", "ox_tusd"), ("toza_n", "ox_sku"), ("boshqa", "ox_musd"), ("boshqa_n", "ox_msku")):
+                out[k] = await breakdown(con, mv, req.category_id, req.scope, met, d0, tl[-1], places=met.endswith("usd"))
+        return out
+    return await _M().cached(request, user, "kpi_cat", req.model_dump(), run)
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +373,7 @@ class SaveReq(BaseModel):
     id: int | None = None
     month: str
     category_id: int
-    metric: Literal["ox_usd", "ox_sku"]
+    metric: Literal["ox_usd", "ox_tusd", "ox_musd", "ox_sku"]
     scope: Literal["b", "w", "a"] = "b"
     goal_type: Literal["value", "pct"]
     goal: float = Field(ge=0)
@@ -423,7 +519,7 @@ async def kpi_export(req: MonthReq, request: Request, user: User = Depends(curre
 class PrevReq(BaseModel):
     month: str
     category_id: int
-    metric: Literal["ox_usd", "ox_sku"]
+    metric: Literal["ox_usd", "ox_tusd", "ox_musd", "ox_sku"]
 
 
 @router.post("/preview")
@@ -457,19 +553,22 @@ async def kpi_facts(req: MonthReq, request: Request, user: User = Depends(curren
             cats = [c for c in cats if ok is None or c in ok]
             if not cats:
                 return {"rows": [], "dates": []}
-            names = {r["id"]: r["name"] for r in await con.fetch("SELECT id, name FROM categories WHERE id = ANY($1::int[])", cats)}
+            names = {r["id"]: (r["name"], r["owner"]) for r in await con.fetch(
+                "SELECT id, name, COALESCE(owner, '') owner FROM categories WHERE id = ANY($1::int[])", cats)}
             mv = await month_values(con, m0, cats)
         rows = []
         for c in cats:
-            x = {"id": c, "name": names.get(c)}
+            x = {"id": c, "name": names.get(c, ("", ""))[0], "owner": names.get(c, ("", ""))[1]}
             for sc in ("b", "w", "a"):
-                for met in ("ox_usd", "ox_sku"):
+                for met in ALL_VALS:
                     v = mv["vals"].get((c, sc, met)) or []
-                    x[f"{sc}_{met}"] = [v[0], v[-1]] if v else [None, None]
-            if any((x[f"{sc}_ox_usd"][1] or 0) > 0 for sc in ("b", "w")):
+                    # [oy boshi, kecha (oldingi qoldiq sanasi), bugun]
+                    x[f"{sc}_{met}"] = [v[0], v[-2] if len(v) > 1 else v[0], v[-1]] if v else [None, None, None]
+            if any((x[f"{sc}_ox_usd"][2] or 0) > 0 for sc in ("b", "w")):
                 rows.append(x)
-        rows.sort(key=lambda r: -(r["b_ox_usd"][1] or 0))
-        return {"rows": rows, "dates": [mv["dates"][0], mv["dates"][-1]] if mv["dates"] else []}
+        rows.sort(key=lambda r: -(r["b_ox_usd"][2] or 0))
+        ds = mv["dates"]
+        return {"rows": rows, "dates": [ds[0], ds[-2] if len(ds) > 1 else ds[0], ds[-1]] if ds else []}
     return await _M().cached(request, user, "kpi_facts", {"m": m0.isoformat()}, run)
 
 
