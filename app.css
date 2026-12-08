@@ -978,3 +978,18 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .kb2 .tb>span:not(:first-child){text-align:right}.kb2 .tb.h{font-size:10.5px;color:var(--muted);font-weight:600;border-top:0;padding-top:0}
 .kbars{width:100%;height:140px;display:block}
 .sheet .gsw{align-self:flex-start;flex-wrap:wrap}
+
+/* KPI ro'yxati — qatorlar */
+.kvseg{align-self:flex-start}
+.kbox{background:var(--card);box-shadow:var(--shadow);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.kbox .hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:9px 12px 2px}.kbox .hd b{font-size:14px}.kbox .hd small{color:var(--muted);font-size:11px;white-space:nowrap}
+.ktr{display:grid;grid-template-columns:10px minmax(0,1fr) 62px 62px 58px;gap:6px;padding:8px 12px;border:0;border-top:1px solid var(--line);background:transparent;font:inherit;font-size:12.5px;color:var(--ink);text-align:left;align-items:center;width:100%}
+.ktr.h{font-size:10.5px;color:var(--muted);font-weight:600;border-top:0;padding-top:4px;padding-bottom:4px}
+.kbox .hd+.ktr.h{border-top:0}
+.ktr>span:nth-child(n+3){text-align:right;white-space:nowrap}
+.ktr .nm{min-width:0;display:flex;flex-direction:column}.ktr .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ktr .nm small{font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ktr .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}.ktr .dot.r{background:var(--bad)}.ktr .dot.g{background:var(--good)}
+.ktr .bar{display:block;height:4px;border-radius:2px;background:var(--card-2);margin-top:4px;position:relative;overflow:hidden}
+.ktr .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--muted)}.ktr .bar i.r{background:var(--bad)}.ktr .bar i.g{background:var(--good)}
+.ktr .bd,.ktr .gd{font-weight:700}

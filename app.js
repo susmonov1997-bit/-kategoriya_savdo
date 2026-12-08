@@ -3889,9 +3889,12 @@ async function renderMxBranch(host) {
 // Oylik maqsadlar kategoriya kesimida: nematritsa $ (hammasi / toza / boshqa joyda matritsada) va toza variant soni;
 // filial / ombor / jami. Kunlik o'zgarishga urg'u; kategoriya yoki mas'ul kesimida.
 const KP = {fsc: 'b', fcmp: 'day', by: 'cat', owner: null, facts: null, view: (() => { try { return localStorage.getItem('rjView') === 'kpi' ? 'kpi' : 'plan'; } catch (e) { return 'plan'; } })(),
-            month: null, data: null, item: null, seq: 0, bdk: 'brand'};
+            month: null, data: null, item: null, seq: 0, bdk: 'brand',
+            kv: (() => { try { const v = localStorage.getItem('kpKv'); return ['all', 'usd', 'sku'].includes(v) ? v : 'all'; } catch (e) { return 'all'; } })()};
 const KP_ST = {on: ['g', "yo'lda"], behind: ['r', 'orqada'], up: ['r', "o'smoqda ▲"], ok: ['g', 'bajarildi ✓'], fail: ['r', 'bajarilmadi'], nodata: ['n', "ma'lumot yo'q"]};
-const KP_MET = {ox_usd: 'Nematritsa $ (hammasi)', ox_tusd: 'Toza nematritsa $', ox_musd: 'Boshqa joyda matritsada $', ox_sku: 'Toza variant soni'};
+const KP_MET = {ox_usd: 'Nematritsa $ (hammasi)', ox_tusd: 'Toza nematritsa $', ox_musd: 'Boshqa joyda matritsada $', ox_sku: 'Toza nematritsa, variant'};
+// qatorlar uchun qisqa nom (variant — «ta» birligi bilan ajraladi)
+const KP_SHORT = {ox_usd: 'Nematritsa $', ox_tusd: 'Toza nematritsa $', ox_musd: 'Boshqa joyda $', ox_sku: 'Toza nematritsa, ta'};
 const KP_SC = {b: 'Filiallar', w: 'Omborlar', a: 'Filial + ombor'};
 const KP_MON = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
 const kpMonName = m => { const [y, mm] = m.split('-').map(Number); return `${KP_MON[mm - 1]} ${y}`; };
@@ -3951,8 +3954,7 @@ async function renderKpi(force) {
     its = [...its].sort((a, b) => sev(b) - sev(a));
     body = `${KP.by === 'own' ? `<button class="tchip back" id="kpOwnBack">‹ Hamma mas'ullar</button><div class="sec"><h2>${esc(KP.owner)}</h2></div>` : ''}
       ${its.length ? `<div class="ksum"><div>KPI<b>${its.length}</b></div><div class="g">yo'lda<b>${n(its, ['on', 'ok'])}</b></div><div class="r">orqada<b>${n(its, ['behind', 'up', 'fail'])}</b></div></div>
-        ${its.map(kpCard).join('')}
-        <div class="hint">Kartada: oy boshi → bugun → maqsad. Rangli qator — oldingi qoldiq kunidan o'zgarish (yashil — kamaydi, qizil — ko'paydi) va qolgan kunlarda kuniga qancha kamayishi kerakligi; o'ngda — oy bo'yicha kunlik chiziq. Bugun eng ko'p yomonlashgani tepada.</div>`
+        ${kpList(its, sev)}`
         : `<div class="hint">${kpMonName(d.month)} uchun KPI hali qo'yilmagan${adm ? ' — pastdagi hozirgi holatdan kategoriyani bosib qo\'yishingiz mumkin' : ''}.</div>`}`;
   }
   host.innerHTML = `${kpNav(d)}${body}
@@ -3962,6 +3964,7 @@ async function renderKpi(force) {
     <p class="foot">Nematritsa — joy matritsasida yo'q tovar qoldig'i: 🧩 toza (hech bir filial matritsasida yo'q) + ↔️ boshqa joyda matritsada (boshqa filial matritsasida bor). Qiymatlar har kungi qoldiq fayllaridan. Reja yo'li — oy boshidan maqsadgacha to'g'ri chiziq.${adm ? ' Excel — shu oy KPI\'lari; o\'zgartirib, botga yoki «📥» ga qayta yuklasangiz, fayldagi oy(lar) KPI\'lari almashtiriladi.' : ''}</p>`;
   kpNavWire(host);
   host.querySelectorAll('[data-kby]').forEach(b => b.onclick = () => { KP.by = b.dataset.kby; KP.owner = null; renderKpi(); });
+  host.querySelectorAll('[data-kv]').forEach(b => b.onclick = () => { KP.kv = b.dataset.kv; try { localStorage.setItem('kpKv', KP.kv); } catch (e) {} renderKpi(); });
   host.querySelectorAll('[data-own]').forEach(b => b.onclick = () => { KP.owner = b.dataset.own; renderKpi(); window.scrollTo(0, 0); });
   const ob = $('kpOwnBack'); if (ob) ob.onclick = () => { KP.owner = null; renderKpi(); };
   host.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { KP.item = {id: +b.dataset.k, data: null}; renderKpi(); window.scrollTo(0, 0); });
@@ -3976,6 +3979,32 @@ async function renderKpi(force) {
   const x = $('kpXl'); if (x) x.onclick = async () => { const t = x.textContent; x.disabled = true; x.textContent = 'Tayyorlanmoqda…';
     try { await api('kpi/export', {month: KP.month}); x.textContent = '✅ Botga yuborildi'; } catch (e) { x.textContent = '❌ ' + e.message; }
     setTimeout(() => { x.textContent = t; x.disabled = false; }, 4000); };
+}
+// KPI ro'yxati: «Birlashma» — kategoriya kartasi, ichida KPI qatorlari; «Summa» / «Variant» — bitta birlikdagi jadval
+function kpRow(x, withCat) {
+  const m = x.metric, st = ['on', 'ok'].includes(x.status) ? 'g' : x.status === 'nodata' ? 'n' : 'r';
+  const sh = v => kpCnt(m) ? nf0.format(Math.round(v)) : usd(v).replace(/ \$$/, '');
+  const g = x.gap == null ? '' : ['behind', 'up', 'fail'].includes(x.status) ? `orqada ${kpCnt(m) ? nf1.format(Math.abs(x.gap)) + ' ta' : sh(Math.abs(x.gap))}`
+    : `oldinda ${kpCnt(m) ? nf1.format(Math.abs(x.gap)) + ' ta' : sh(Math.abs(x.gap))}`;
+  const nm = withCat ? esc(x.cat) : esc(KP_SHORT[m] || x.metric_name);
+  const sub = withCat ? `${esc(KP_SHORT[m] || '')}${x.scope !== 'b' ? ' · ' + KP_SC[x.scope].toLowerCase() : ''} · ${g}` : `${g}${x.scope !== 'b' ? ' · ' + KP_SC[x.scope].toLowerCase() : ''}`;
+  return `<button class="ktr" data-k="${x.id}"><span class="dot ${st}"></span><span class="nm"><b>${nm}</b><small>${sub}</small><span class="bar"><i class="${st}" style="width:${(x.pct || 0).toFixed(0)}%"></i></span></span>
+    <span><b>${x.cur == null ? '—' : sh(x.cur)}${kpCnt(m) ? ' ta' : ''}</b></span><span class="mu">≤ ${x.target == null ? '—' : sh(x.target)}</span><span class="${kpDc(x.dd)}">${kpD(m, x.dd, true).replace(/ \$$/, '')}</span></button>`;
+}
+function kpList(its, sev) {
+  const kv = KP.kv, seg = `<span class="gsw kvseg">${[['all', 'Birlashma'], ['usd', '💵 Summa'], ['sku', '🔢 Variant']].map(([k, l]) => `<button data-kv="${k}" aria-pressed="${kv === k}">${l}</button>`).join('')}</span>`;
+  const head = l => `<div class="ktr h"><span></span><span>${l}</span><span>bugun</span><span>maqsad</span><span>kechadan</span></div>`;
+  const hint = `<div class="hint">🔴 orqada · 🟢 yo'lda; chiziq — oy boshidan maqsadgacha bajarilgan qism; «kechadan» — oldingi qoldiq kuniga nisbatan (qizil — ko'paydi, yashil — kamaydi). Qatorni bossangiz — tafsilot: kunlik grafik, brend / filial / SKU.</div>`;
+  if (kv === 'all') {
+    const C = new Map();
+    its.forEach(x => { const c = C.get(x.category_id) || {cat: x.cat, owner: x.owner, L: [], w: -1e18}; c.L.push(x); c.w = Math.max(c.w, sev(x)); C.set(x.category_id, c); });
+    const ord = {ox_usd: 0, ox_tusd: 1, ox_musd: 2, ox_sku: 3};
+    return seg + [...C.values()].sort((a, b) => b.w - a.w).map(c => `<div class="kbox"><div class="hd"><b>${esc(c.cat)}</b><small>${esc(c.owner || '')}</small></div>
+      ${head('KPI')}${c.L.sort((a, b) => ord[a.metric] - ord[b.metric]).map(x => kpRow(x, false)).join('')}</div>`).join('') + hint;
+  }
+  const L = its.filter(x => kv === 'sku' ? x.metric === 'ox_sku' : x.metric !== 'ox_sku').sort((a, b) => sev(b) - sev(a));
+  return seg + (L.length ? `<div class="kbox">${head('Kategoriya')}${L.map(x => kpRow(x, true)).join('')}</div>${kv === 'usd' ? '<div class="hint">Summalar — $.</div>' : ''}`
+    : `<div class="card"><div class="empty">${kv === 'sku' ? 'Variant' : 'Summa'} bo'yicha KPI yo'q</div></div>`) + hint;
 }
 function kpCard(x) {
   const [c, t] = KP_ST[x.status] || KP_ST.nodata, m = x.metric;
@@ -4011,11 +4040,11 @@ function kpFacts(its) {
   const ds = (f.sdates && f.sdates[sc]) || f.dates || [];
   return `<div class="sec"><h2>📊 Hozirgi holat</h2><span class="gsw">${Object.entries(KP_SC).map(([k, l]) => `<button data-fsc="${k}" aria-pressed="${sc === k}">${k === 'a' ? 'Jami' : l}</button>`).join('')}</span></div>
     <div class="kmon"><span class="gsw">${[['day', 'Kechadan'], ['month', 'Oy boshidan']].map(([k, l]) => `<button data-fcmp="${k}" aria-pressed="${KP.fcmp === k}">${l}</button>`).join('')}</span><span class="hint">${ds.length ? `${dm(ds[i0])} → ${dm(ds[2])}` : ''}</span></div>
-    <div class="kc kf2"><div class="tb h"><span>Kategoriya</span><span>🧩 Toza<br>$ · variant</span><span>↔️ Boshqa joyda<br>matritsada</span></div>
+    <div class="kc kf2"><div class="tb h"><span>Kategoriya</span><span>🧩 Toza nematritsa<br>$ · variant</span><span>↔️ Boshqa joyda<br>matritsada</span></div>
     ${f.rows.map(r => `<button class="tb" data-fc="${r.id}"><span><b>${esc(r.name)}</b>${r.owner ? `<small class="mu">${esc(r.owner)}</small>` : ''}</span>${cell(r, 'ox_tusd', 'ox_sku')}${cell(r, 'ox_musd', 'ox_msku')}</button>`).join('')}
     <div class="tb t"><span><b>Jami</b></span><span><b>${usd(tot('ox_tusd')[2])}</b>${dl('ox_tusd', tot('ox_tusd'))}</span><span><b>${usd(tot('ox_musd')[2])}</b>${dl('ox_musd', tot('ox_musd'))}</span></div></div>
-    <button class="btn ghost" id="kpFx">⬇ Toza variantlar ro'yxati — Excel (${sc === 'a' ? 'jami' : KP_SC[sc].toLowerCase()})</button>
-    <div class="hint">▼ yashil — kamaygan, ▲ qizil — ko'paygan. 🧩 Toza — hech bir filial matritsasida yo'q; ↔️ boshqa joyda — boshqa filial matritsasida bor, bu yerda yo'q (ko'chirish yoki matritsani to'g'rilash kerak). 🎯 — shu ko'rsatkichga KPI qo'yilgan. Kategoriyani bossangiz — brend, joy va SKU bo'yicha.</div>`;
+    <button class="btn ghost" id="kpFx">⬇ Toza nematritsa ro'yxati — Excel (${sc === 'a' ? 'jami' : KP_SC[sc].toLowerCase()})</button>
+    <div class="hint">▼ yashil — kamaygan, ▲ qizil — ko'paygan. 🧩 Toza nematritsa — hech bir filial matritsasida yo'q; ↔️ boshqa joyda — boshqa filial matritsasida bor, bu yerda yo'q (ko'chirish yoki matritsani to'g'rilash kerak). 🎯 — shu ko'rsatkichga KPI qo'yilgan. Kategoriyani bossangiz — brend, joy va SKU bo'yicha.</div>`;
 }
 // kategoriya: toza va boshqa joyda — brend / joy / SKU kesimida
 async function kpCatSheet(cid) {
@@ -4033,7 +4062,7 @@ async function kpCatSheet(cid) {
     const byOpts = cnt ? [['brand', 'Brend'], ['sku', 'SKU']] : [['brand', 'Brend'], ['place', 'Joy'], ['sku', 'SKU']];
     if (cnt && st.by === 'place') st.by = 'brand';
     b.innerHTML = `<div class="hint">${KP_SC[KP.fsc || 'b']} · ${d.dates ? `${dm(d.dates[0])} → ${dm(d.dates[1])}` : ''}</div>
-      <span class="gsw">${[['toza', '🧩 Toza $'], ['toza_n', '🧩 variant'], ['boshqa', '↔️ Boshqa joyda $'], ['boshqa_n', '↔️ variant']].map(([k, l]) => `<button data-ck="${k}" aria-pressed="${st.k === k}">${l}</button>`).join('')}</span>
+      <span class="gsw">${[['toza', '🧩 Toza nematritsa $'], ['toza_n', '🧩 Toza nematritsa, variant'], ['boshqa', '↔️ Boshqa joyda $'], ['boshqa_n', '↔️ variant']].map(([k, l]) => `<button data-ck="${k}" aria-pressed="${st.k === k}">${l}</button>`).join('')}</span>
       <span class="gsw">${byOpts.map(([k, l]) => `<button data-cb="${k}" aria-pressed="${st.by === k}">${l}</button>`).join('')}</span>
       ${L.length ? kpDiffTable(L, met, {brand: 'Brend', place: 'Joy', sku: 'Tovar'}[st.by]) : `<div class="empty">Yo'q 👍</div>`}`;
     b.querySelectorAll('[data-ck]').forEach(x => x.onclick = () => { st.k = x.dataset.ck; draw(); });
