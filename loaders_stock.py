@@ -148,7 +148,7 @@ class StockReport:
     kind: str                         # stock_branch | stock_wh
     upload_id: int
     snap_date: str
-    date_source: str                  # file_name | today
+    date_source: str                  # file_name | eod | today
     rows_total: int = 0
     rows_loaded: int = 0
     qty: float = 0
@@ -221,9 +221,31 @@ async def _prune(con) -> None:
                                       GROUP BY date_trunc('week', snap_date))""")
 
 
+_TS_RE = re.compile(r"(?<!\d)(1[6-9]\d{11})(?!\d)")      # 13 xonali vaqt belgisi (ms) — fayl olingan payt
+
+
+def export_date(file_name: str | None) -> date | None:
+    """Fayl nomidagi 13 xonali vaqt belgisi (epoch ms) → Toshkent sanasi: «…_2026-12-07_1796682601634.xlsx» → 08.12."""
+    m = _TS_RE.search(file_name or "")
+    if not m:
+        return None
+    try:
+        return datetime.fromtimestamp(int(m.group(1)) / 1000, TZ).date()
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
 def _snap(file_name: str | None) -> tuple[date, str]:
+    """Qoldiq sanasi. Fayl nomidagi sana — kun YAKUNI hisoboti bo'lishi mumkin («qoldiqlar_2026-12-07_<vaqt>» 08.12
+    ertalab olinadi — bu 08.12 ertalabki qoldiq): nomda vaqt belgisi bo'lsa va u nomdagi sanadan keyingi kun(lar)
+    bo'lsa — qoldiq sanasi = nomdagi sana + 1. Aks holda — nomdagi sana."""
     d = date_from_name(file_name)
-    return (d, "file_name") if d else (today(), "today")
+    if not d:
+        return today(), "today"
+    ex = export_date(file_name)
+    if ex and ex > d:
+        return d + timedelta(days=1), "eod"
+    return d, "file_name"
 
 
 # =====================================================================
@@ -476,6 +498,7 @@ def format_report(r: StockReport, max_items: int = 15) -> str:
     esc = lambda s: html.escape(str(s), quote=False)  # noqa: E731
     d = datetime.fromisoformat(r.snap_date).strftime("%d.%m.%Y")
     src = "fayl nomidan" if r.date_source == "file_name" else \
+        "fayl nomidagi kun yakuni + 1 — ertalabki holat" if r.date_source == "eod" else \
         "⚠️ fayl nomida sana topilmadi — bugungi sana olindi (nomga sanani yozing: …_17.10.2026.xlsx)"
     if r.kind == "stock_branch":
         out = [f"✅ <b>Filial qoldig'i yuklandi</b> (#{r.upload_id})",

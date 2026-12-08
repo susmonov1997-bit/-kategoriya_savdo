@@ -119,12 +119,15 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
     def at(dates: list[date], d: date) -> date | None:
         prev = [x for x in dates if x <= d]
         return prev[-1] if prev else (dates[0] if dates else None)
+    # har joy o'z qoldiq sanalari bo'yicha (filial fayli bo'lmagan kunda filiallar «o'zgarmadi» bo'lib chiqmasin)
+    tls = {"b": [d for d in db if d >= (bb or start)], "w": [d for d in dw if d >= (bw or start)], "a": tl}
     out = {"dates": [d.isoformat() for d in tl], "vals": {}, "snap": {"b": db[-1].isoformat() if db else None,
-                                                                    "w": dw[-1].isoformat() if dw else None}}
+                                                                    "w": dw[-1].isoformat() if dw else None},
+           "sdates": {k: [d.isoformat() for d in v] for k, v in tls.items()}}
     for c in cats:
         for sc in ("b", "w", "a"):
             V = {k: [] for k in ALL_VALS}
-            for d in tl:
+            for d in tls[sc]:
                 pb = S.get(("b", at(db, d), c), {}) if sc in ("b", "a") else {}
                 pw = S.get(("w", at(dw, d), c), {}) if sc in ("w", "a") else {}
                 zb = Z.get(("b", at(db, d), c), set()) if sc in ("b", "a") else set()
@@ -138,7 +141,7 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
                 V["ox_msku"].append(len((set(pb) - zb) | (set(pw) - zw)))
             for k, v in V.items():
                 out["vals"][(c, sc, k)] = v
-    out["_S"], out["_Z"], out["_db"], out["_dw"], out["_tl"] = S, Z, db, dw, tl
+    out["_S"], out["_Z"], out["_db"], out["_dw"], out["_tl"], out["_tls"] = S, Z, db, dw, tl, tls
     return out
 
 
@@ -146,7 +149,7 @@ def evaluate(item: dict, mv: dict, m0: date) -> dict:
     """KPI holati: boshlang'ich, joriy, maqsad, bugungi reja yo'li, bajarilish %, holat."""
     m1 = month_end(m0)
     v = mv["vals"].get((item["category_id"], item["scope"], item["metric"])) or []
-    tl = mv["_tl"]
+    tl = mv["_tls"][item["scope"]]
     if not v:
         return {"start": None, "cur": None, "target": None, "status": "nodata"}
     start, cur = v[0], v[-1]
@@ -322,7 +325,7 @@ async def kpi_item(req: ItemReq, request: Request, user: User = Depends(current_
             m0 = it["month"]
             mv = await month_values(con, m0, [it["category_id"]])
             ev = evaluate(it, mv, m0)
-            tl = mv["_tl"]
+            tl = mv["_tls"][it["scope"]]
             bd = {}
             if len(tl) > 1:
                 bd = await breakdown(con, mv, it["category_id"], it["scope"], it["metric"], tl[-2], tl[-1])
@@ -352,7 +355,7 @@ async def kpi_cat(req: CatReq, request: Request, user: User = Depends(current_us
             if ok is not None and req.category_id not in ok:
                 raise HTTPException(404, "Kategoriya topilmadi")
             mv = await month_values(con, m0, [req.category_id])
-            tl = mv["_tl"]
+            tl = mv["_tls"][req.scope]
             if not tl:
                 return {"dates": []}
             d0 = tl[-2] if req.cmp == "day" and len(tl) > 1 else tl[0]
@@ -567,8 +570,8 @@ async def kpi_facts(req: MonthReq, request: Request, user: User = Depends(curren
             if any((x[f"{sc}_ox_usd"][2] or 0) > 0 for sc in ("b", "w")):
                 rows.append(x)
         rows.sort(key=lambda r: -(r["b_ox_usd"][2] or 0))
-        ds = mv["dates"]
-        return {"rows": rows, "dates": [ds[0], ds[-2] if len(ds) > 1 else ds[0], ds[-1]] if ds else []}
+        sd = {k: ([v[0], v[-2] if len(v) > 1 else v[0], v[-1]] if v else []) for k, v in mv["sdates"].items()}
+        return {"rows": rows, "dates": sd.get("a", []), "sdates": sd}
     return await _M().cached(request, user, "kpi_facts", {"m": m0.isoformat()}, run)
 
 

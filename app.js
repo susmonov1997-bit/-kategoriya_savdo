@@ -4008,7 +4008,7 @@ function kpFacts(its) {
     return `<small class="${kpDc(z)}">${Math.abs(z) < (kpCnt(m) ? 0.5 : 1) ? '±0' : (z > 0 ? '▲ ' : '▼ ') + (kpCnt(m) ? nf0.format(Math.abs(z)) : usd(Math.abs(z)))}</small>`; };
   const cell = (r, mu, ms) => `<span><b>${has.has(r.id + '|' + mu + '|' + sc) ? '🎯 ' : ''}${usd(g(r, mu)[2])}</b>${dl(mu, g(r, mu))}<small class="mu">${nf0.format(g(r, ms)[2] || 0)} ta ${dl(ms, g(r, ms)).replace(/<\/?small[^>]*>/g, '')}</small></span>`;
   const tot = m => [0, 1, 2].map(i => f.rows.reduce((t, r) => t + (g(r, m)[i] || 0), 0));
-  const ds = f.dates || [];
+  const ds = (f.sdates && f.sdates[sc]) || f.dates || [];
   return `<div class="sec"><h2>📊 Hozirgi holat</h2><span class="gsw">${Object.entries(KP_SC).map(([k, l]) => `<button data-fsc="${k}" aria-pressed="${sc === k}">${k === 'a' ? 'Jami' : l}</button>`).join('')}</span></div>
     <div class="kmon"><span class="gsw">${[['day', 'Kechadan'], ['month', 'Oy boshidan']].map(([k, l]) => `<button data-fcmp="${k}" aria-pressed="${KP.fcmp === k}">${l}</button>`).join('')}</span><span class="hint">${ds.length ? `${dm(ds[i0])} → ${dm(ds[2])}` : ''}</span></div>
     <div class="kc kf2"><div class="tb h"><span>Kategoriya</span><span>🧩 Toza<br>$ · variant</span><span>↔️ Boshqa joyda<br>matritsada</span></div>
