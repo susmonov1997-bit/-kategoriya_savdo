@@ -92,7 +92,54 @@ async def mx_known(con, cats: list[int]) -> set[int]:
     return known
 
 
+_MV: dict = {}          # (ma'lumot versiyasi, oy) → asyncio.Task — barcha kategoriyalar bo'yicha bitta hisob
+
+
+async def _all_cats(con, m0: date) -> set[int]:
+    return {r[0] for r in await con.fetch(
+        "SELECT DISTINCT category_id FROM matrix_hist WHERE ver = (SELECT max(ver) FROM matrix_hist) "
+        "UNION SELECT category_id FROM kpi_items WHERE month = $1", m0)}
+
+
 async def month_values(con, m0: date, cats: list[int]) -> dict:
+    """Oy qiymatlari — barcha kategoriyalar uchun bir marta hisoblanadi va ma'lumot o'zgarmaguncha xotirada turadi
+    (ro'yxat, «Hozirgi holat», KPI kartasi va kategoriya varag'i bitta hisobdan foydalanadi)."""
+    import asyncio
+    from api_matrix import _hist_ready
+    await _hist_ready(con)
+    ver = await _M().ensure_fact(_M().app.state.pool)
+    key = (ver, m0)
+    t = _MV.get(key)
+    if t is None:
+        for k in [k for k in _MV if k[0] != ver]:
+            _MV.pop(k, None)
+
+        async def calc():
+            async with _M().app.state.pool.acquire() as c2:
+                return await _month_values(c2, m0, sorted(await _all_cats(c2, m0)))
+        t = asyncio.ensure_future(calc())
+        _MV[key] = t
+    try:
+        mv = await asyncio.shield(t)
+    except Exception:
+        _MV.pop(key, None)
+        raise
+    if not set(cats) <= mv["_cats"]:            # yangi kategoriya (masalan, KPI hozirgina qo'shildi)
+        _MV.pop(key, None)
+        return await _month_values(con, m0, cats)
+    return mv
+
+
+async def prewarm(app) -> float:
+    """Ma'lumot yangilangach shu oy KPI qiymatlarini fonda hisoblab qo'yadi."""
+    import time
+    t0 = time.time()
+    async with app.state.pool.acquire() as con:
+        await month_values(con, month_of(None), [])
+    return time.time() - t0
+
+
+async def _month_values(con, m0: date, cats: list[int]) -> dict:
     """Oy uchun: timeline sanalari va {(kat, joy, metric): [qiymat har sanada]}; brendlar uchun tovar to'plamlari ham."""
     from api_matrix import _hist_ready, ensure_dsum
     m1 = month_end(m0)
@@ -142,6 +189,7 @@ async def month_values(con, m0: date, cats: list[int]) -> dict:
             for k, v in V.items():
                 out["vals"][(c, sc, k)] = v
     out["_S"], out["_Z"], out["_db"], out["_dw"], out["_tl"], out["_tls"] = S, Z, db, dw, tl, tls
+    out["_cats"] = set(cats)
     return out
 
 

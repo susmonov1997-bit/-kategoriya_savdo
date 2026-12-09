@@ -55,7 +55,12 @@ async def _warm_loop(app: FastAPI) -> None:
         try:
             v = await ensure_fact(app.state.pool)
             if v != last:
+                from api_kpi import prewarm as prewarm_kpi
                 from api_matrix import prewarm
+                try:
+                    log.info("KPI oldindan hisoblandi: %.1f s", await prewarm_kpi(app))
+                except Exception:  # noqa: BLE001
+                    log.exception("KPI oldindan hisoblash xatosi")
                 sec = await prewarm(app)
                 sec2 = await prewarm_main(app)
                 last = v

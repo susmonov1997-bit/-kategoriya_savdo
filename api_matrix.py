@@ -1090,15 +1090,15 @@ GROUP BY 1 ORDER BY 1""", *q2.params)
 
 
 # --- oldindan hisoblangan kunlik yig'indilar (019_matrix_dsum.sql): har sana bir marta hisoblanadi ---
-_DSUM_LOCK = None
+_DSUM_LOCKS: dict = {}
 
 
-def _dlock():
-    global _DSUM_LOCK
-    if _DSUM_LOCK is None:
-        import asyncio
-        _DSUM_LOCK = asyncio.Lock()
-    return _DSUM_LOCK
+def _dlock(kind: str = ""):
+    """Har tur (m/b/w/p/q) uchun alohida qulf: KPI (p/q) Matritsa tarixining (m/b/w) hisobini kutib qolmaydi."""
+    import asyncio
+    if kind not in _DSUM_LOCKS:
+        _DSUM_LOCKS[kind] = asyncio.Lock()
+    return _DSUM_LOCKS[kind]
 
 
 async def _ver_for(con, d):
@@ -1185,7 +1185,7 @@ async def ensure_dsum(con, kind: str, dates: list) -> None:
     """Hali hisoblanmagan sanalarni hisoblaydi (bir vaqtda bitta — parallel so'rovlar kutadi)."""
     if not dates:
         return
-    async with _dlock():
+    async with _dlock(kind):
         have = {r[0] for r in await con.fetch("SELECT snap_date FROM mx_dsum_meta WHERE kind = $1 "
                                                "AND snap_date = ANY($2::date[])", kind, dates)}
         for d in sorted(set(dates) - have, reverse=True):   # avval eng yangi kunlar
