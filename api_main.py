@@ -805,6 +805,8 @@ from api_suppliers import router as suppliers_router  # noqa: E402
 app.include_router(suppliers_router)
 from api_ship import router as ship_router  # noqa: E402
 app.include_router(ship_router)
+from api_flow import router as flow_router  # noqa: E402
+app.include_router(flow_router)
 
 
 @app.get("/", include_in_schema=False)

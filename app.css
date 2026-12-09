@@ -1000,3 +1000,29 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .ktr>span small{font-size:10.5px;font-weight:700}
 .ktr.h>span:nth-child(n+3){display:block;line-height:1.15}
 .mini3{grid-template-columns:repeat(4,minmax(0,1fr))}.mini3>div{padding:6px 7px;min-width:0}.mini3 b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Ta'minot → Oqim / Nematritsa (api_flow.py) */
+.fldot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.flcard{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+.flt0{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.flcard .h{font-size:12px;color:var(--muted)}
+.flbig{font-size:24px;font-weight:800;line-height:1.15}
+.flbar{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:8px 0 6px;background:var(--card-2)}.flbar.sm{height:8px;margin:6px 0 4px}.flbar i{display:block;height:100%}
+.flleg{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;font-size:12px}.flleg>div{display:flex;flex-direction:column;min-width:0}.flleg b{font-size:15px}.flleg b.bad{color:var(--bad)}
+.flhd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 8px;flex-wrap:wrap}
+.fltr{display:grid;grid-template-columns:minmax(0,1fr) 44px 40px 40px 44px;gap:4px;align-items:center;width:100%;padding:9px 12px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:12px;text-align:right}
+.fltb>.fltr:first-child{border-top:0}.fltr.h{color:var(--muted);font-size:10.5px;font-weight:600;padding-top:8px;padding-bottom:6px}
+.fltr .a{text-align:left;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:13px}.fltr .a b{font-weight:700;word-break:break-word}
+.fltr.l2 .a{padding-left:8px}.fltr.l2 .a b{font-weight:600;font-size:12.5px}.fltr.l3{padding-top:6px;padding-bottom:6px;color:var(--muted)}.fltr.l3 .a{padding-left:22px;font-size:12px}
+.flmini{display:flex;height:4px;border-radius:2px;overflow:hidden;margin-top:3px;background:var(--card-2)}.flmini i{display:block}
+.flnm{font-style:normal;color:var(--bad);font-size:10.5px;font-weight:700}
+.nxst{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:6px}
+.nxst>div{background:var(--card-2);border-radius:8px;padding:5px 6px;font-size:10.5px;color:var(--muted);display:flex;flex-direction:column;min-width:0}
+.nxst b{color:var(--ink);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nxst>div.z{opacity:.45}.nxst span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nxcat{margin-bottom:10px;padding:12px}
+.nxch{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;width:100%;border:0;background:none;padding:0;color:var(--ink);font:inherit;text-align:left}
+.nxch .a{display:flex;flex-direction:column;gap:2px;min-width:0}.nxch .a b{font-size:15px}.nxch .h{font-size:12px;color:var(--muted)}.nxch>b{font-size:15px;flex:none}
+.nxlist{margin-top:8px}
+.nxsku{border-top:1px solid var(--line);padding:9px 0;cursor:pointer}.nxsku .h{font-size:11.5px;color:var(--muted)}
+.nxh{display:flex;justify-content:space-between;gap:8px}.nxh b:first-child{font-size:13px}.nxh b.num{flex:none}
+.nxdet{margin-top:6px;font-size:12px;color:var(--ink);display:flex;flex-direction:column;gap:4px;background:var(--card-2);border-radius:8px;padding:7px 8px;cursor:default}
+.nxcat .tmbulk{margin:8px 0 0 auto}
+.tmkp.k3{grid-template-columns:repeat(3,minmax(0,1fr))}.tmkp.k3 .c{padding:9px}.tmkp.k3 .c b{font-size:16px}

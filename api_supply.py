@@ -270,6 +270,7 @@ async def signal_seen(sid: int, req: SeenReq, request: Request, user: User = Dep
 class BulkSeenReq(BaseModel):
     ids: list[int]
     unseen: bool = False
+    note: str | None = None
 
 
 @router.post("/signals/seen")
@@ -279,8 +280,9 @@ async def signals_seen(req: BulkSeenReq, request: Request, user: User = Depends(
         return {"ok": True, "n": 0}
     async with request.app.state.pool.acquire() as con:
         r = await con.execute(
-            "UPDATE supply_signals SET seen_at = CASE WHEN $3 THEN NULL ELSE now() END, seen_by = $2 "
-            "WHERE id = ANY($1::int[])", req.ids[:2000], user.id, req.unseen)
+            "UPDATE supply_signals SET seen_at = CASE WHEN $3 THEN NULL ELSE now() END, seen_by = $2, "
+            "note = COALESCE(NULLIF($4, ''), note) WHERE id = ANY($1::int[])", req.ids[:2000], user.id, req.unseen,
+            (req.note or '').strip()[:500])
     return {"ok": True, "n": int(r.split()[-1])}
 
 

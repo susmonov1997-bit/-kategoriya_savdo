@@ -2158,15 +2158,15 @@ async function init() {
 }
 // ============================================================ TA'MINOT
 // ⚠ Signallar · Zakaz · Yo'lda · Kirim · Prognoz · Ta'minotchi (021_receipts.sql). Hozircha: Kirim va signallar.
-const TM = {sec: 'k', dim: 'cat', open: new Set(), data: null, sig: null, sigF: 'new', sigOpen: null, seq: 0, lim: 30};
-const TM_SEC = [['s', '⚠'], ['z', 'Zakaz'], ['y', "Yo'lda"], ['k', 'Kirim'], ['p', 'Prognoz'], ['t', "Ta'minotchi"]];
+const TM = {sec: 'o', sv: 'q', dim: 'cat', open: new Set(), data: null, sig: null, sigF: 'new', sigOpen: null, seq: 0, lim: 30};
+const TM_SEC = [['s', '⚠'], ['o', 'Oqim'], ['z', 'Zakaz'], ['y', "Yo'lda"], ['k', 'Kirim'], ['p', 'Prognoz'], ['t', "Ta'minotchi"]];
 const TM_WAIT = {
   z: ["Ta'minotchiga zakazlar", "ochiq zakazlar, kechikkanlar, qisman kelganlar va Matritsa → Zakaz bilan bog'lash", '2_taminotchiga_zakaz'],
   y: ["Yo'ldagi tovarlar", "kelish taqvimi, «kelguncha qoldiq tugaydi» SKU'lar", '3_yoldagi_tovarlar'],
   p: ['Oylik kirim prognozi', "prognoz bajarilishi, orqada qolgan SKU'lar, prognozdan tashqari kirim", '1_kirim_prognozi'],
   t: ["Ta'minotchilar reytingi", "o'z vaqtida va to'liq yetkazish, haqiqiy muddat (zakaz fayli kerak)", '2_taminotchiga_zakaz'],
 };
-function loadSupplyTab() { STALE.Taminot = false; TM.data = null; TM.sig = null; SUP.g = null; SUP.r = null; SH.o = null; SH.t = null; renderTm(); }
+function loadSupplyTab() { STALE.Taminot = false; TM.data = null; TM.sig = null; FL.d = null; NX.d = null; SUP.g = null; SUP.r = null; SH.o = null; SH.t = null; renderTm(); }
 function tmSeg() {
   tmSigUpd();
   // signallar — tablar orasida emas, tepada «Filtr» yonidagi qizil tugmada (tmSigBtn)
@@ -2186,8 +2186,9 @@ function tmWire(host) {
 }
 async function renderTm() {
   const host = $('tmBody'), seq = ++TM.seq;
-  if (!TM.sig) api('supply/signals?status=all', filters()).then(r => { if (seq !== TM.seq && TM.sig) return; TM.sig = r; const s = $('tmSeg'); if (s) { s.outerHTML = tmSeg(); tmWire(host); } if (TM.sec === 's') renderTm(); }).catch(() => {});
-  if (TM.sec === 's') return tmSignals(host);
+  if (!TM.sig) api('supply/signals?status=all', filters()).then(r => { if (seq !== TM.seq && TM.sig) return; TM.sig = r; const s = $('tmSeg'); if (s) { s.outerHTML = tmSeg(); tmWire(host); } if (TM.sec === 's' && TM.sv === 'l') renderTm(); }).catch(() => {});
+  if (TM.sec === 's') return (TM.sv || 'q') === 'q' ? tmNmx(host) : tmSignals(host);
+  if (TM.sec === 'o') return tmOqim(host);
   if (TM.sec === 't') return tmSup(host);
   if (TM.sec === 'z') return tmZakaz(host);
   if (TM.sec === 'y') return tmYolda(host);
@@ -2365,12 +2366,12 @@ function tmSignals(host) {
         head(p, 3, `ID ${p.pid} · ${p.W.length} omborda${mxWhy(p.mx)}`) + (TM.so.has(p.k) ? p.W.sort((a, b) => (b.data.usd || 0) - (a.data.usd || 0)).map(whRow).join('') : '')).join('') : '')).join('')}</div>` : '')).join('');
   TM.sgIdx = new Map(); for (const c of C.values()) { TM.sgIdx.set(c.k, c.ids); for (const b of c.B.values()) TM.sgIdx.set(b.k, b.ids); }
   const fr = filters();
-  host.innerHTML = `${tmSeg()}<div class="hint">🚫 matritsada yo'q tovar kirimi — shu ombor filiallarining birortasi matritsasida yo'q · davr: <b>${dm(fr.date_from)}–${dm(fr.date_to)}</b> (shu davrda kirim bo'lganlari; dona va $ — davrdagi kirimlar) · yangilari botga ham keladi</div>
+  host.innerHTML = `${tmSeg()}<div class="flhd">${nxSw()}</div><div class="hint">🚫 matritsada yo'q tovar kirimi — shu ombor filiallarining birortasi matritsasida yo'q · davr: <b>${dm(fr.date_from)}–${dm(fr.date_to)}</b> (shu davrda kirim bo'lganlari; dona va $ — davrdagi kirimlar) · yangilari botga ham keladi</div>
     <div class="tmgrp"><span class="seg mini" id="tmSf">${[['new', `Yangi ${S.count.new}`], ['seen', "Ko'rilgan"], ['all', `Hammasi ${S.count.all}`]].map(([k, l]) => `<button data-f="${k}" aria-pressed="${TM.sigF === k}">${l}</button>`).join('')}</span></div>
     ${items.length ? `<div class="ablock">${tree}</div><div class="hint">Kategoriya → brend → tovar → ombor. Ombor qatorini bossangiz — «✓ Ko'rildi» va izoh. Kirimlar — tanlangan davrdagisi; Artel zakaz/jo'natmalari (hali kelmagan) — davr oxirigacha bo'lganlarning hammasi.</div>
       <button class="btn mxzx" id="tmSx">⬇ Excel — botga yuborish (${items.length})</button>` : `<div class="card"><div class="empty">${TM.sigF === 'new' ? "Yangi signal yo'q 👍" : "Signal yo'q"}</div></div>`}
     <div id="tmSd"></div>`;
-  tmWire(host);
+  tmWire(host); nxSwWire(host);
   tmSigDays();
   host.querySelectorAll('#tmSf [data-f]').forEach(b => b.onclick = () => { TM.sigF = b.dataset.f; tmSignals(host); });
   const sx = $('tmSx');
@@ -2433,9 +2434,13 @@ async function tmYolda(host) {
   if (TM.sec !== 'y') return;
   const d = SH.t;
   if (!d.has) return shNoData(host, "Yo'ldagi tovarlar");
-  const P = d.prods, docs = d.docs;
+  const P = d.prods, isN = i => i[5] === 0;
+  const nmU = d.docs.reduce((a, x) => a + x.items.filter(isN).reduce((b, i) => b + i[4], 0), 0);
+  const nmK = new Set(d.docs.flatMap(x => x.items.filter(isN).map(i => i[0]))).size;
+  if (SH.ynx && !nmU) SH.ynx = false;
+  const docs = SH.ynx ? d.docs.map(x => { const it = x.items.filter(isN); return {...x, items: it, rem: it.reduce((a, i) => a + i[3], 0), rem_usd: it.reduce((a, i) => a + i[4], 0), got: 0}; }).filter(x => x.items.length) : d.docs;
   const W = new Map();
-  for (const x of docs) { const w = W.get(x.wid) || {wid: x.wid, docs: [], usd: 0, qty: 0}; w.docs.push(x); w.usd += x.rem_usd; w.qty += x.rem; W.set(x.wid, w); }
+  for (const x of docs) { const w = W.get(x.wid) || {wid: x.wid, docs: [], usd: 0, qty: 0, nm: 0}; w.docs.push(x); w.usd += x.rem_usd; w.qty += x.rem; w.nm += x.items.filter(isN).reduce((a, i) => a + i[4], 0); W.set(x.wid, w); }
   const ws = [...W.values()].sort((a, b) => b.usd - a.usd);
   const T = docs.reduce((a, x) => ({usd: a.usd + x.rem_usd, qty: a.qty + x.rem}), {usd: 0, qty: 0});
   const late = docs.filter(x => x.late), L = late.reduce((a, x) => a + x.rem_usd, 0);
@@ -2445,10 +2450,10 @@ async function tmYolda(host) {
       + (x.late ? ` <span class="pill2 y">⚠ kechikmoqda</span>` : '');
     return shHead(k, 2, `№ ${x.doc} · ${dm(x.date)}`, sub, usd(x.rem_usd), `${nf0.format(x.rem)} dona`)
       + (SH.open.has(k) ? x.items.map(i => { const p = P[i[0]] || ['ID ' + i[0]];
-        return shItem(esc(p[0]), `jo'natildi ${nf0.format(i[1])} · keldi ${nf0.format(i[2])}`, usd(i[4]), `${nf0.format(i[3])} dona`); }).join('') : '');
+        return shItem(`${isN(i) ? '<span class="bad">🚫</span> ' : ''}${esc(p[0])}`, `jo'natildi ${nf0.format(i[1])} · keldi ${nf0.format(i[2])}`, usd(i[4]), `${nf0.format(i[3])} dona`); }).join('') : '');
   };
   const tree = ws.map(w => { const k = 'y|' + w.wid;
-    return shHead(k, 1, esc(shWh(d, w.wid)), `${w.docs.length} jo'natma · ${lead(w.wid)}`, usd(w.usd), `${nf0.format(w.qty)} dona`)
+    return shHead(k, 1, esc(shWh(d, w.wid)), `${w.docs.length} jo'natma · ${lead(w.wid)}${w.nm > 0 && !SH.ynx ? ` · <span class="bad">🚫 nematritsa ${usd(w.nm)}</span>` : ''}`, usd(w.usd), `${nf0.format(w.qty)} dona`)
       + (SH.open.has(k) ? `<div class="tmsub">${w.docs.sort((a, b) => b.late - a.late || a.date.localeCompare(b.date)).map(x => docRow(x, k + '|' + x.doc)).join('')}</div>` : ''); }).join('');
   const D = new Map();
   for (const r of d.direct) { const g = D.get(r[2]) || {k: r[2], usd: 0, qty: 0, rows: []}; g.usd += r[5]; g.qty += r[4]; g.rows.push(r); D.set(r[2], g); }
@@ -2457,11 +2462,15 @@ async function tmYolda(host) {
       + (SH.open.has(k) ? `<div class="tmsub">${g.rows.map(r => shItem(esc((P[r[3]] || ['ID ' + r[3]])[0]), `№ ${r[0]} · ${dm(r[1])}`, usd(r[5]), `${nf0.format(r[4])} dona`)).join('')}</div>` : ''); }).join('');
   host.innerHTML = `${tmSeg()}
     <div class="hint">Artel jo'natmalari (Исполнено) − shu omborga Artel'dan kelgan kirim. Jo'natma fayli ${dm(d.last)} gacha${d.kirim_last ? `, kirim ${dm(d.kirim_last)} gacha` : ''}. Odatdagi muddat — kirim tarixidan.</div>
-    ${shKp([["Yo'lda", usd(T.usd), `${nf0.format(T.qty)} dona · ${docs.length} jo'natma`], ['⚠ Kechikmoqda', usd(L), `${late.length} jo'natma · muddatdan >${d.late_extra} kun`, late.length > 0]])}
+    <div class="tmkp k3">${[["Yo'lda", usd(T.usd), `${nf0.format(T.qty)} dona`], ['⚠ Kechikmoqda', usd(L), `${late.length} jo'natma`, late.length > 0]].map(([l, v, s2, bad]) => `<div class="c"><span class="${bad ? 'bad' : ''}">${l}</span><b class="${bad ? 'bad' : ''}">${v}</b><span>${s2}</span></div>`).join('')}
+      <button class="c shnx${SH.ynx ? ' on' : ''}" id="shYnx" ${nmU ? '' : 'disabled'}><span class="${nmU ? 'bad' : ''}">🚫 Nematritsa</span><b class="${nmU ? 'bad' : ''}">${usd(nmU)}</b><span>${nmK} SKU · ${SH.ynx ? "<span class='bad' style='font-weight:700'>✓ faqat shu</span>" : nmU ? "ko'rish ›" : "yo'q 👍"}</span></button></div>
+    ${SH.ynx ? `<div class="card shnxbar"><span>Faqat <b>nematritsa</b> yo'ldagi tovarlar</span><button id="shYnxOff">✕ Hammasi</button></div>` : ''}
     ${shUnb(d)}
     ${ws.length || D.size ? `<div class="ablock">${tree}${direct}</div>` : `<div class="card"><div class="empty">Yo'lda tovar yo'q — jo'natilganlarning hammasi kirim bo'lib kelgan 👍</div></div>`}
     <div class="hint">Ombor → jo'natma (Artel hujjati) → tovar. Tepadagi filtr (kategoriya, brend, joy) ishlaydi; davr — hozirgi holat.</div>`;
   shWire(host, () => tmYolda(host));
+  const yb = $('shYnx'); if (yb) yb.onclick = () => { if (!nmU) return; SH.ynx = !SH.ynx; SH.open.clear(); tmYolda(host); };
+  const yo = $('shYnxOff'); if (yo) yo.onclick = () => { SH.ynx = false; tmYolda(host); };
 }
 
 async function tmZakaz(host) {
@@ -2489,7 +2498,8 @@ async function tmZakaz(host) {
   else { groups = grp(r => where(r), r => where(r)); sub = g => { const ds = g.rows.map(r => r[1]).sort(); return `${new Set(g.rows.map(r => r[0])).size} hujjat · ${dm(ds[0])}–${dm(ds[ds.length - 1])}`; }; }
   if (SH.g !== 'd') groups.sort((a, b) => b.usd - a.usd);
   const tree = groups.map(g => { const k = 'z' + SH.g + '|' + g.k;
-    return shHead(k, 1, esc(g.name), sub(g), usd(g.usd), `${nf0.format(g.qty)} dona`)
+    const gn = SH.nx ? 0 : g.rows.reduce((a, r) => a + (r[9] === 0 ? r[8] : 0), 0);
+    return shHead(k, 1, esc(g.name), sub(g) + (gn > 0 ? ` · <span class="bad">🚫 ${usd(gn)}</span>` : ''), usd(g.usd), `${nf0.format(g.qty)} dona`)
       + (SH.open.has(k) ? `<div class="tmsub">${SH.g === 'c' ? g.rows.slice().sort((a, b) => b[8] - a[8]).map(prodRow).join('') : docsOf(g, k)}</div>` : ''); }).join('');
   host.innerHTML = `${tmSeg()}
     <div class="hint">Artel'da «в работе» — buyurtma qilingan, hali jo'natilmagan. Fayl ${dm(d.last)} gacha.</div>
@@ -2513,6 +2523,155 @@ async function tmZakaz(host) {
     try { await api('supply/ship/orders_export?nx=1', filters()); nxx.textContent = '✅ Botga yuborildi'; } catch (e) { nxx.textContent = '❌ ' + e.message; }
     setTimeout(() => { nxx.disabled = false; nxx.textContent = t0; }, 4000);
   };
+}
+// ---- Oqim (api_flow.py): tanlangan davr zakazlari — kirim qilindi / yo'lda / chiqarilmadi (+ filialga to'g'ri)
+const FL = {d: null, key: null, g: 'cat', u: 'usd', open: new Set(), seq: 0};
+const FL_C = {k: '#15803D', y: 'var(--accent)', c: '#D9A23B', f: '#94A3B8'};
+async function tmOqim(host) {
+  const F = filters(), key = JSON.stringify(F);
+  if (!FL.d || FL.key !== key) {
+    const seq = ++FL.seq;
+    host.innerHTML = `${tmSeg()}<div class="empty">Yuklanmoqda…</div>`; tmWire(host);
+    try {
+      // «Shu oy» kabi davr — jo'natma faylining o'z oxirgi sanasidan (savdo boshqa kunda tugashi mumkin)
+      const G = {...F};
+      if (st.preset && FL.last) [G.date_from, G.date_to] = presetRange(st.preset, FL.last);
+      let d = await api('supply/flow', G);
+      if (st.preset && d.last && d.last !== FL.last) {
+        FL.last = d.last; [G.date_from, G.date_to] = presetRange(st.preset, d.last);
+        if (G.date_to !== d.to) d = await api('supply/flow', G);
+      }
+      if (seq !== FL.seq) return; FL.d = d; FL.key = key;
+    }
+    catch (e) { if (seq === FL.seq) { host.innerHTML = `${tmSeg()}<div class="errbox">${esc(e.message)}</div>`; tmWire(host); } return; }
+    if (TM.sec !== 'o') return;
+  }
+  const d = FL.d;
+  if (!d.has) return shNoData(host, "Ta'minotchi oqimi");
+  const P = d.prods, U = FL.u === 'usd', v = r => (U ? r[4] : r[3]), fmt = x => (U ? usd(x) : nf0.format(x) + ' dona');
+  const fk = x => (U ? (x >= 1e6 ? nf1.format(x / 1e6) + 'm' : x >= 1e3 ? nf0.format(x / 1e3) + 'k' : nf0.format(x)) : x >= 1e4 ? nf0.format(x / 1e3) + 'k' : nf0.format(x));
+  const T = {k: [0, 0], y: [0, 0], c: [0, 0], f: [0, 0], yl: [0, 0], nm: [0, 0], nk: [0, 0], ny: [0, 0], nc: [0, 0]}, nmS = new Set();
+  for (const r of d.rows) {
+    const a = T[r[2]]; a[0] += r[3]; a[1] += r[4];
+    if (r[2] === 'y' && r[6]) { T.yl[0] += r[3]; T.yl[1] += r[4]; }
+    if (r[5] === 0) { T.nm[0] += r[3]; T.nm[1] += r[4]; const b = T['n' + r[2]]; if (b) { b[0] += r[3]; b[1] += r[4]; } nmS.add(r[0]); }
+  }
+  const i = U ? 1 : 0, Z = T.k[i] + T.y[i] + T.c[i] + T.f[i], pc = x => (Z ? nf0.format(x / Z * 100) + '%' : '');
+  const seg = ['k', 'y', 'c', 'f'].filter(k => T[k][i] > 0).map(k => `<i style="width:${T[k][i] / Z * 100}%;background:${FL_C[k]}"></i>`).join('');
+  const lg = (k, l, x, sub) => `<div><span><i class="fldot" style="background:${FL_C[k] || 'var(--bad)'}"></i>${l}</span><b class="${k === 'n' ? 'bad' : ''}">${fmt(x[i])}</b><span class="h">${sub}</span></div>`;
+  const dn = x => `${nf0.format(x[0])} dona`;
+  const card = `<div class="card flcard"><div class="flt0"><span class="h">Zakaz urildi · ${esc(d.sup || '')}</span><span class="h">${d.docs} hujjat · ${dm(d.from)}–${dm(d.to)}</span></div>
+    <b class="flbig">${fmt(Z)}</b>${U ? `<span class="h">${nf0.format(T.k[0] + T.y[0] + T.c[0] + T.f[0])} dona</span>` : ''}
+    ${Z ? `<div class="flbar">${seg}</div>` : ''}
+    <div class="flleg">${lg('k', 'Kirim qilindi', T.k, `${pc(T.k[i])}${U ? ' · ' + dn(T.k) : ''}`)}
+      ${lg('y', "Yo'lda", T.y, `${pc(T.y[i])}${T.yl[i] ? ` · <span class="bad">kechikmoqda ${fmt(T.yl[i])}</span>` : ''}`)}
+      ${lg('c', 'Chiqarilmadi (zakazda)', T.c, `${pc(T.c[i])}${U ? ' · ' + dn(T.c) : ''}`)}
+      ${T.f[i] ? lg('f', "Filialga to'g'ri", T.f, `${pc(T.f[i])} · kirimda ko'rinmaydi`) : ''}
+      ${lg('n', 'Shundan nematritsa', T.nm, `${pc(T.nm[i])} · ${nmS.size} SKU${T.nm[i] ? `<br>kirim ${fk(T.nk[i])} · yo'lda ${fk(T.ny[i])} · zakazda ${fk(T.nc[i])}` : ''}`)}</div>
+    ${d.prev.y[i] || d.prev.c[i] ? `<div class="hint" style="margin:8px 0 0">+ oldingi zakazlardan hali yo'lda: <b>${fmt(d.prev.y[i])}</b>${d.prev.yl[i] ? ` (kechikmoqda ${fmt(d.prev.yl[i])})` : ''} · chiqarilmagan: <b>${fmt(d.prev.c[i])}</b></div>` : ''}</div>`;
+  // guruhlar: kategoriya | ombor | brend → SKU → ombor
+  const gk = {cat: r => (P[r[0]] || [0, '—'])[1], wh: r => (r[1] == null ? "Filialga to'g'ri" : d.whs[r[1]] || '—'), brand: r => (P[r[0]] || [0, 0, '—'])[2]}[FL.g];
+  const z = () => ({ki: 0, y: 0, c: 0, n: 0, z: 0});   // ki — kirim (k — guruh kaliti)
+  const G = new Map();
+  for (const r of d.rows) {
+    const k = gk(r), g = G.get(k) || {...z(), k, S: new Map()}; G.set(k, g);
+    const s = g.S.get(r[0]) || {...z(), k: r[0], W: new Map()}; g.S.set(r[0], s);
+    const w = s.W.get(r[1]) || {...z(), k: r[1]}; s.W.set(r[1], w);
+    const st = r[2] === 'f' || r[2] === 'k' ? 'ki' : r[2];
+    for (const x of [g, s, w]) { x[st] += v(r); x.z += v(r); if (r[5] === 0) x.n += v(r); }
+  }
+  const mini = x => `<span class="flmini">${[['ki', 'k'], ['y', 'y'], ['c', 'c']].map(([f, k]) => x[f] > 0 ? `<i style="width:${x[f] / x.z * 100}%;background:${FL_C[k]}"></i>` : '').join('')}</span>`;
+  const cols = x => `<span class="num">${fk(x.z)}</span><span class="num">${x.ki ? fk(x.ki) : '—'}</span><span class="num">${x.y ? fk(x.y) : '—'}</span><span class="num">${x.c ? fk(x.c) : '—'}</span>`;
+  const nmp = x => (x.n > 0 ? `<em class="flnm">🚫 ${fk(x.n)}</em>` : '');
+  const by = m => [...m.values()].sort((a, b) => b.z - a.z);
+  const sku = (s, k0) => { const k = k0 + '|' + s.k, op = FL.open.has(k), p = P[s.k] || ['ID ' + s.k];
+    return `<button class="fltr l2" data-fo="${esc(k)}"><span class="a"><b>${op ? '▾' : '▸'} ${esc(p[0])}</b>${nmp(s)}${mini(s)}</span>${cols(s)}</button>`
+      + (op && FL.g !== 'wh' ? by(s.W).map(w => `<div class="fltr l3"><span class="a">${w.k == null ? "Filialga to'g'ri" : esc(d.whs[w.k] || '—')}${nmp(w)}</span>${cols(w)}</div>`).join('') : ''); };
+  const rows = by(G).map(g => { const k = FL.g + '|' + g.k, op = FL.open.has(k), ss = by(g.S), lim = FL.open.has(k + '|all') ? 1e9 : 30;
+    return `<button class="fltr" data-fo="${esc(k)}"><span class="a"><b>${op ? '▾' : '▸'} ${esc(g.k)}</b>${nmp(g)}${mini(g)}</span>${cols(g)}</button>`
+      + (op ? `<div class="tmsub">${ss.slice(0, lim).map(s => sku(s, k)).join('')}${ss.length > lim ? `<button class="more" data-fo="${esc(k + '|all')}">yana ${ss.length - lim} ta SKU</button>` : ''}</div>` : ''); }).join('');
+  host.innerHTML = `${tmSeg()}
+    <div class="hint">${esc(d.sup || "Ta'minotchi")} jo'natma fayli ${dm(d.last)} gacha${d.kirim_last ? `, kirim ${dm(d.kirim_last)} gacha` : ''} · davr — tepadagi sana (zakaz hujjati sanasi)</div>
+    ${card}${shUnb(d)}
+    <div class="flhd"><span class="gsw" id="flG">${[['cat', 'Kategoriya'], ['wh', 'Ombor'], ['brand', 'Brend']].map(([k, l]) => `<button data-g="${k}" aria-pressed="${FL.g === k}">${l}</button>`).join('')}</span>
+      <span class="gsw" id="flU">${[['usd', '$'], ['qty', 'dona']].map(([k, l]) => `<button data-u="${k}" aria-pressed="${FL.u === k}">${l}</button>`).join('')}</span></div>
+    ${G.size ? `<div class="ablock fltb"><div class="fltr h"><span class="a">${{cat: 'Kategoriya', wh: 'Ombor', brand: 'Brend'}[FL.g]}</span><span>Zakaz</span><span>Kirim</span><span>Yo'lda</span><span>Chiqmadi</span></div>${rows}</div>`
+      : `<div class="card"><div class="empty">Bu davrda zakaz yo'q</div></div>`}
+    <div class="hint">Zakaz = kirim + yo'lda + chiqmadi (shu davr hujjatlari; filialga to'g'ri jo'natilgani «Kirim» ustunida). 🚫 — shundan nematritsa (shu ombor filiallarining birortasi matritsasida yo'q). Qatorni bossangiz → SKU → ombor. Jo'natma fayli hozircha faqat Artel'da — boshqa ta'minotchilar «Kirim» bo'limida.</div>`;
+  tmWire(host);
+  const u = $('shUnb'); if (u) u.onclick = () => { if (!META.can_upload) return; PK.kind = 'art'; PK.form = null; PK.bind = null; setView('upload'); upSec('k'); };
+  host.querySelectorAll('#flG [data-g]').forEach(b => b.onclick = () => { FL.g = b.dataset.g; FL.open.clear(); tmOqim(host); });
+  host.querySelectorAll('#flU [data-u]').forEach(b => b.onclick = () => { FL.u = b.dataset.u; tmOqim(host); });
+  host.querySelectorAll('[data-fo]').forEach(b => b.onclick = () => { const k = b.dataset.fo; FL.open.has(k) ? FL.open.delete(k) : FL.open.add(k); tmOqim(host); });
+}
+
+// ---- Nematritsa: qayerda (api_flow.py /nmx) — filialda / omborda / yo'lda / zakazda + signallar
+const NX = {d: null, f: 'all', open: new Set(), sku: null, seq: 0};
+const NX_C = {b: '#7C3AED', w: '#0891B2', y: 'var(--accent)', z: '#D9A23B'};
+const NX_L = {b: 'Filialda', w: 'Omborda', y: "Yo'lda", z: 'Zakazda'};
+function nxSw() {
+  return `<span class="gsw" id="nxV">${[['q', 'Qayerda'], ['l', 'Signallar ro\'yxati']].map(([k, l]) => `<button data-v="${k}" aria-pressed="${(TM.sv || 'q') === k}">${l}</button>`).join('')}</span>`;
+}
+function nxSwWire(host) {
+  host.querySelectorAll('#nxV [data-v]').forEach(b => b.onclick = () => { if ((TM.sv || 'q') === b.dataset.v) return; TM.sv = b.dataset.v; renderTm(); });
+}
+async function tmNmx(host) {
+  if (!NX.d) {
+    const seq = ++NX.seq;
+    host.innerHTML = `${tmSeg()}<div class="flhd">${nxSw()}</div><div class="empty">Yuklanmoqda…</div>`; tmWire(host); nxSwWire(host);
+    try { const d = await api('supply/nmx', filters()); if (seq !== NX.seq) return; NX.d = d; }
+    catch (e) { if (seq === NX.seq) { host.innerHTML = `${tmSeg()}<div class="errbox">${esc(e.message)}</div>`; tmWire(host); } return; }
+    if (TM.sec !== 's') return;
+  }
+  const d = NX.d, P = d.prods;
+  const isNew = it => it.sig.some(s => !s[3]);
+  const its = d.items.filter(it => NX.f === 'all' || isNew(it));
+  const tot = it => it.b[1] + it.w[1] + it.y[1] + it.z[1];
+  const C = new Map(), A = {b: [0, 0], w: [0, 0], y: [0, 0], z: [0, 0], n: 0, s: 0};
+  for (const it of its) {
+    const p = P[it.pid] || ['ID ' + it.pid, '—'], c = C.get(p[1]) || {k: p[1], b: [0, 0], w: [0, 0], y: [0, 0], z: [0, 0], items: [], n: 0, ids: []}; C.set(p[1], c);
+    for (const k of ['b', 'w', 'y', 'z']) { c[k][0] += it[k][0]; c[k][1] += it[k][1]; A[k][0] += it[k][0]; A[k][1] += it[k][1]; }
+    const nw = it.sig.filter(s => !s[3]); c.n += nw.length; A.n += nw.length; c.ids.push(...nw.map(s => s[0])); c.items.push(it); A.s++;
+  }
+  const sum = x => x.b[1] + x.w[1] + x.y[1] + x.z[1];
+  const bar = x => { const t = sum(x); return t ? `<div class="flbar sm">${['b', 'w', 'y', 'z'].filter(k => x[k][1] > 0).map(k => `<i style="width:${x[k][1] / t * 100}%;background:${NX_C[k]}"></i>`).join('')}</div>` : ''; };
+  const boxes = (x, subs) => `<div class="nxst">${['b', 'w', 'y', 'z'].map(k => `<div class="${x[k][0] > 0 ? '' : 'z'}"><span><i class="fldot" style="background:${NX_C[k]}"></i>${NX_L[k]}</span><b>${subs ? nf0.format(x[k][0]) : usd(x[k][1])}</b><span>${subs ? subs(k) : nf0.format(x[k][0]) + ' dona'}</span></div>`).join('')}</div>`;
+  const skuB = it => { const p = P[it.pid] || ['ID ' + it.pid], k = 's|' + it.pid, op = NX.open.has(k), nw = it.sig.filter(s => !s[3]);
+    const sub = kk => kk === 'b' ? (it.b[2] ? `${it.b[2]} filial` : '') : kk === 'w' ? (it.w[2] ? `${it.w[2]} ombor` : '') : kk === 'y' ? (it.y[2] ? `${it.y[2]} ombor` : '') : (it.z[2] ? `${it.z[2]} ombor` : '');
+    const det = op ? `<div class="nxdet">
+        ${it.bl.length ? `<div><b>Filiallar:</b> ${esc(it.bl.join(' · '))}${it.b[2] > it.bl.length ? ` · +${it.b[2] - it.bl.length}` : ''}</div>` : ''}
+        ${it.wl.length ? `<div><b>Omborlar:</b> ${it.wl.map(w => `${esc(w[0])} — ${[w[1] ? `omborda ${nf0.format(w[1])}` : '', w[2] ? `yo'lda ${nf0.format(w[2])}` : '', w[3] ? `zakazda ${nf0.format(w[3])}` : ''].filter(Boolean).join(', ')}`).join('; ')}</div>` : ''}
+        ${it.sig.length ? `<div><b>Signallar:</b> ${it.sig.map(s => `${s[3] ? '✓ ' : '🔔 '}${s[1] === 'ship_nomx' ? 'Artel jo\'natmasi' : 'kirim'} · ${esc(s[2])}${s[4] ? ' · ' + dm(s[4]) : ''}${s[5] ? ` · ${nf0.format(s[5])} dona` : ''}${s[7] ? ` · 💬 ${esc(s[7])}` : ''}`).join('<br>')}</div>` : ''}
+        ${nw.length ? `<div class="tmsact"><input class="pkin sm" id="nxNote" placeholder="izoh (ixtiyoriy)"><button class="pkgo" data-nxs="${it.pid}">✓ Ko'rildi (${nw.length})</button></div>` : ''}</div>` : '';
+    return `<div class="nxsku${nw.length ? ' new' : ''}" data-nk="${esc(k)}"><div class="nxh"><b>${op ? '▾' : '▸'} ${esc(p[0])}</b><b class="num">${usd(tot(it))}</b></div>
+      <span class="h">ID ${it.pid}${nw.length ? ` · <span class="bad">🔔 ${nw.length} yangi signal</span>` : ''}${mxWhy(it.mx)}</span>
+      ${boxes(it, sub)}${det}</div>`; };
+  const cats = [...C.values()].sort((a, b) => sum(b) - sum(a)).map(c => { const k = 'c|' + c.k, op = NX.open.has(k);
+    const ss = c.items.sort((a, b) => (isNew(b) - isNew(a)) || tot(b) - tot(a)), lim = NX.open.has(k + '|all') ? 1e9 : 25;
+    return `<div class="card nxcat"><button class="nxch" data-nk="${esc(k)}"><span class="a"><b>${op ? '▾' : '▸'} ${esc(c.k)}</b><span class="h">nematritsa · ${c.items.length} SKU${c.n ? ` · <span class="bad">🔔 ${c.n} yangi signal</span>` : ''}</span></span><b class="num">${usd(sum(c))}</b></button>
+      ${bar(c)}${boxes(c)}
+      ${op ? `${c.ids.length ? `<button class="tmbulk" data-nxb="${esc(c.k)}">✓ Hammasi ko'rildi (${c.ids.length})</button>` : ''}<div class="nxlist">${ss.slice(0, lim).map(skuB).join('')}</div>${ss.length > lim ? `<button class="more" data-nk="${esc(k + '|all')}">yana ${ss.length - lim} ta SKU</button>` : ''}` : ''}</div>`; }).join('');
+  host.innerHTML = `${tmSeg()}
+    <div class="flhd">${nxSw()}<span class="gsw" id="nxF">${[['all', 'Hammasi'], ['new', `🔔 Yangi signalli`]].map(([k, l]) => `<button data-f="${k}" aria-pressed="${NX.f === k}">${l}</button>`).join('')}</span></div>
+    <div class="card flcard"><div class="flt0"><span class="h">Nematritsa tovar hozir · ${A.s} SKU</span>${A.n ? `<span class="h bad">🔔 ${A.n} yangi signal</span>` : ''}</div>
+      <b class="flbig">${usd(sum(A))}</b>${bar(A)}${boxes(A)}</div>
+    ${cats || `<div class="card"><div class="empty">${NX.f === 'new' ? "Yangi signal yo'q 👍" : "Nematritsa tovar yo'q 👍"}</div></div>`}
+    <div class="hint">Nematritsa — joy matritsasida yo'q: filialda — shu filial matritsasida; omborda, yo'lda, zakazda — shu ombor filiallarining birortasida ham yo'q. Qoldiq: filial ${dm(d.snap.b)}, ombor ${dm(d.snap.w)}; yo'lda/zakaz — Artel fayli ${dm(d.ship_last)}. Filial/ombor $ — tannarx, yo'l/zakaz — Artel narxi. SKU'ni bossangiz — filiallar, omborlar, signallar va «✓ Ko'rildi».</div>`;
+  tmWire(host); nxSwWire(host);
+  host.querySelectorAll('#nxF [data-f]').forEach(b => b.onclick = () => { NX.f = b.dataset.f; tmNmx(host); });
+  host.querySelectorAll('[data-nk]').forEach(b => b.onclick = e => { if (e.target.closest('.tmsact')) return; const k = b.dataset.nk; NX.open.has(k) ? NX.open.delete(k) : NX.open.add(k); tmNmx(host); });
+  const seen = async (ids, note) => {
+    await api('supply/signals/seen', {ids, note});
+    const now = new Date().toISOString();
+    for (const it of d.items) for (const s of it.sig) if (ids.includes(s[0])) { s[3] = 1; if (note) s[7] = note; }
+    for (const id of ids) tmSeenSync(id, true, note);
+    tmSigUpd(); tmNmx(host);
+  };
+  host.querySelectorAll('[data-nxs]').forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true;
+    const it = d.items.find(x => x.pid === +b.dataset.nxs), note = ($('nxNote') || {}).value || null;
+    try { await seen(it.sig.filter(s => !s[3]).map(s => s[0]), note); } catch (er) { b.disabled = false; } });
+  host.querySelectorAll('[data-nxb]').forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true;
+    const c = C.get(b.dataset.nxb); try { await seen(c.ids, null); } catch (er) { b.disabled = false; } });
 }
 // ---- Ta'minotchi: Guruhlar · Qoidalar · Reyting (022_suppliers.sql)
 const SUP = {sub: 'g', g: null, r: null, open: new Set(), bopen: new Set(), rf: 'all', blim: 30, seq: 0};

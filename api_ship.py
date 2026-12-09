@@ -212,6 +212,14 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY s.doc_date, s.doc_no""", *q.params)
             out["direct"].append([r["doc_no"], r["doc_date"].isoformat(), r["dest_key"], r["product_id"], r["qty"], r["usd"]])
     pids = {i[0] for d in out["docs"] for i in d["items"]} | {r[3] for r in out["direct"]}
     out["prods"] = await _prods(con, pids)
+    # nematritsa belgisi (shu ombor filiallarining birortasi matritsasida yo'q): item[5] — 0/1/2
+    from api_flow import mflag, mx_ctx
+    wmx, mc = await mx_ctx(con)
+    cat = {r[0]: r[1] for r in await con.fetch("SELECT product_id, category_id FROM products WHERE product_id = ANY($1::bigint[])",
+                                               list(pids))}
+    for d in out["docs"]:
+        for i in d["items"]:
+            i.append(mflag(d["wid"], i[0], cat.get(i[0]), wmx, mc))
     out["whs"] = {str(r["id"]): r["name"] for r in await con.fetch("SELECT id, name FROM warehouses")}
     out["unbound"] = await _unbound(con, f)
     out["default_lead"], out["late_extra"] = DEFAULT_LEAD, LATE_EXTRA
