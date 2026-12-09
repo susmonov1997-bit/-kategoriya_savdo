@@ -993,3 +993,10 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .ktr .bar{display:block;height:4px;border-radius:2px;background:var(--card-2);margin-top:4px;position:relative;overflow:hidden}
 .ktr .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--muted)}.ktr .bar i.r{background:var(--bad)}.ktr .bar i.g{background:var(--good)}
 .ktr .bd,.ktr .gd{font-weight:700}
+
+/* KPI qatori: + oy boshi ustuni, bajarilish % */
+.ktr{grid-template-columns:9px minmax(0,1fr) 52px 56px 54px 50px;gap:5px;font-size:12px;padding:8px 10px}
+.ktr>span:nth-child(n+3){display:flex;flex-direction:column;align-items:flex-end}
+.ktr>span small{font-size:10.5px;font-weight:700}
+.ktr.h>span:nth-child(n+3){display:block;line-height:1.15}
+.mini3{grid-template-columns:repeat(4,minmax(0,1fr))}.mini3>div{padding:6px 7px;min-width:0}.mini3 b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -3140,8 +3140,9 @@ async function stockHist(box, extra, key, compact) {
   mxChart(cw, {dates, line, bars, area: true, label: 'Qoldiq dinamikasi', fmtAx: t => nf1.format(t / sc[0]).replace(/,0$/, ''),
     tip: i => `<b>${dm(dates[i])}</b> · qoldiq ${fv(line[i])}${q ? ' dona' : ''}<br>filial ${nf0.format(ds[i].bq)} · ombor ${nf0.format(ds[i].wq)} dona<br>savdo ${nf0.format(bars[i])} dona${q ? '' : ' · ' + smoney(ds[i].sa)}`});
   cw.insertAdjacentHTML('afterend', `<div class="mini3"><div>${dm(f0.date)}<b>${fv(v0)}</b>${q ? 'dona' : '&nbsp;'}</div><div>${dm(f1.date)}<b>${fv(v1)}</b>${q ? 'dona' : '&nbsp;'}</div>
-    <div>o'zgarish<b class="${ch > 0 ? '' : 'bad'}">${ch == null ? '—' : (ch > 0 ? '+' : '') + nf0.format(ch) + '%'}</b>${h.sales_chg == null ? '&nbsp;' : `savdo ${h.sales_chg > 0 ? '+' : ''}${nf0.format(h.sales_chg)}%`}</div></div>
-    <div class="hint">Qoldiq — har kungi filial + ombor fayllaridan (fayl bo'lmagan kunda oldingisi). Savdo o'zgarishi — davrning ikkinchi yarmi birinchisiga nisbatan.</div>`);
+    <div>o'zgarish<b class="${ch > 0 ? '' : 'bad'}">${ch == null ? '—' : (ch > 0 ? '+' : '') + nf0.format(ch) + '%'}</b>${h.sales_chg == null ? '&nbsp;' : `savdo ${h.sales_chg > 0 ? '+' : ''}${nf0.format(h.sales_chg)}%`}</div>
+    <div>savdo ${h.days}k<b>${q ? nf0.format(Math.round((h.sales_day || 0) * h.days)) : smoney((h.sales_amt_day || 0) * h.days)}</b>${q ? `≈ ${nf1.format(h.sales_day || 0)}/kun` : `${nf0.format(Math.round((h.sales_day || 0) * h.days))} dona`}</div></div>
+    <div class="hint">Qoldiq — har kungi filial + ombor fayllaridan (fayl bo'lmagan kunda oldingisi). Savdo — shu davrdagi jami (dona / summa); o'zgarishi — davrning ikkinchi yarmi birinchisiga nisbatan.</div>`);
 }
 // ---------------------------------------------------------------- SKU qidiruvi
 function srchWire(host) {
@@ -3989,12 +3990,12 @@ function kpRow(x, withCat) {
   const nm = withCat ? esc(x.cat) : esc(KP_SHORT[m] || x.metric_name);
   const sub = withCat ? `${esc(KP_SHORT[m] || '')}${x.scope !== 'b' ? ' · ' + KP_SC[x.scope].toLowerCase() : ''} · ${g}` : `${g}${x.scope !== 'b' ? ' · ' + KP_SC[x.scope].toLowerCase() : ''}`;
   return `<button class="ktr" data-k="${x.id}"><span class="dot ${st}"></span><span class="nm"><b>${nm}</b><small>${sub}</small><span class="bar"><i class="${st}" style="width:${(x.pct || 0).toFixed(0)}%"></i></span></span>
-    <span><b>${x.cur == null ? '—' : sh(x.cur)}${kpCnt(m) ? ' ta' : ''}</b></span><span class="mu">≤ ${x.target == null ? '—' : sh(x.target)}</span><span class="${kpDc(x.dd)}">${kpD(m, x.dd, true).replace(/ \$$/, '')}</span></button>`;
+    <span class="mu">${x.start == null ? '—' : sh(x.start)}</span><span><b>${x.cur == null ? '—' : sh(x.cur)}</b><small class="${(x.pct || 0) >= (x.exp_pct || 0) ? 'gd' : 'bd'}">${nf0.format(x.pct || 0)}%</small></span><span class="mu">≤ ${x.target == null ? '—' : sh(x.target)}</span><span class="${kpDc(x.dd)}">${kpD(m, x.dd, true).replace(/ \$$/, '')}</span></button>`;
 }
 function kpList(its, sev) {
   const kv = KP.kv, seg = `<span class="gsw kvseg">${[['all', 'Birlashma'], ['usd', '💵 Summa'], ['sku', '🔢 Variant']].map(([k, l]) => `<button data-kv="${k}" aria-pressed="${kv === k}">${l}</button>`).join('')}</span>`;
-  const head = l => `<div class="ktr h"><span></span><span>${l}</span><span>bugun</span><span>maqsad</span><span>kechadan</span></div>`;
-  const hint = `<div class="hint">🔴 orqada · 🟢 yo'lda; chiziq — oy boshidan maqsadgacha bajarilgan qism; «kechadan» — oldingi qoldiq kuniga nisbatan (qizil — ko'paydi, yashil — kamaydi). Qatorni bossangiz — tafsilot: kunlik grafik, brend / filial / SKU.</div>`;
+  const head = l => `<div class="ktr h"><span></span><span>${l}</span><span>${KP.data && KP.data.dates && KP.data.dates.length ? dm(KP.data.dates[0]) : 'boshi'}</span><span>bugun<br>bajarildi</span><span>maqsad</span><span>kechadan</span></div>`;
+  const hint = `<div class="hint">🔴 orqada · 🟢 yo'lda; birinchi ustun — oy boshidagi holat; «bajarildi» — oy boshidan maqsadgacha yo'lning necha foizi bosilgan (yashil — reja yo'lida yoki oldinda); chiziq — shu foiz; «kechadan» — oldingi qoldiq kuniga nisbatan (qizil — ko'paydi, yashil — kamaydi). Qatorni bossangiz — tafsilot: kunlik grafik, brend / filial / SKU.</div>`;
   if (kv === 'all') {
     const C = new Map();
     its.forEach(x => { const c = C.get(x.category_id) || {cat: x.cat, owner: x.owner, L: [], w: -1e18}; c.L.push(x); c.w = Math.max(c.w, sev(x)); C.set(x.category_id, c); });
