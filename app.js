@@ -2367,7 +2367,7 @@ function tmSignals(host) {
   const fr = filters();
   host.innerHTML = `${tmSeg()}<div class="hint">🚫 matritsada yo'q tovar kirimi — shu ombor filiallarining birortasi matritsasida yo'q · davr: <b>${dm(fr.date_from)}–${dm(fr.date_to)}</b> (shu davrda kirim bo'lganlari; dona va $ — davrdagi kirimlar) · yangilari botga ham keladi</div>
     <div class="tmgrp"><span class="seg mini" id="tmSf">${[['new', `Yangi ${S.count.new}`], ['seen', "Ko'rilgan"], ['all', `Hammasi ${S.count.all}`]].map(([k, l]) => `<button data-f="${k}" aria-pressed="${TM.sigF === k}">${l}</button>`).join('')}</span></div>
-    ${items.length ? `<div class="ablock">${tree}</div><div class="hint">Kategoriya → brend → tovar → ombor. Ombor qatorini bossangiz — «✓ Ko'rildi» va izoh.</div>
+    ${items.length ? `<div class="ablock">${tree}</div><div class="hint">Kategoriya → brend → tovar → ombor. Ombor qatorini bossangiz — «✓ Ko'rildi» va izoh. Kirimlar — tanlangan davrdagisi; Artel zakaz/jo'natmalari (hali kelmagan) — davr oxirigacha bo'lganlarning hammasi.</div>
       <button class="btn mxzx" id="tmSx">⬇ Excel — botga yuborish (${items.length})</button>` : `<div class="card"><div class="empty">${TM.sigF === 'new' ? "Yangi signal yo'q 👍" : "Signal yo'q"}</div></div>`}
     <div id="tmSd"></div>`;
   tmWire(host);

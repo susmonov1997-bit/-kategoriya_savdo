@@ -111,8 +111,8 @@ async def _signals(con, f: Filters, user: User, status: str = "all") -> dict:
     w_ = q.ctes()
     locf = bool(f.region_ids or f.cluster_ids or f.branch_ids)
     wcond = "AND s.warehouse_id IN (SELECT warehouse_id FROM bb WHERE warehouse_id IS NOT NULL)" if locf else ""
-    # tepadagi davr: kirim signali — shu davrda kirim bo'lgan bo'lsa (dona/$ — davrdagi kirimlar), Artel jo'natmasi —
-    # hujjat sanasi davrda bo'lsa. «📅 Kun bo'yicha kirimlar» bilan bir xil qoida.
+    # tepadagi davr: kirim signali — shu davrda kirim bo'lgan bo'lsa (dona/$ — davrdagi kirimlar); Artel jo'natmasi
+    # (zakaz / yo'lda — hali kelmagan, ochiq holat) — davr oxirigacha jo'natilgan bo'lsa (davr boshidan oldingisi ham). «📅 Kun bo'yicha kirimlar» bilan bir xil qoida.
     A, B = q.p(f.date_from), q.p(f.date_to)
     rows = await con.fetch(f"""WITH {w_}
 SELECT s.id, s.kind, s.data, s.created_at, s.seen_at, s.note, s.product_id, p.name pname, p.brand,
@@ -127,6 +127,7 @@ LEFT JOIN LATERAL (SELECT sum(r.qty)::float8 q, coalesce(sum(r.value_usd), 0)::f
                      AND r.rec_date BETWEEN {A} AND {B}) pr ON true
 WHERE s.product_id IN (SELECT product_id FROM pd) {wcond}
   AND CASE WHEN s.kind = 'kirim_nomx' THEN pr.q IS NOT NULL
+           WHEN s.kind = 'ship_nomx' AND s.data ? 'date' THEN (s.data->>'date')::date <= {B}
            WHEN s.data ? 'date' THEN (s.data->>'date')::date BETWEEN {A} AND {B}
            ELSE true END
 ORDER BY s.seen_at IS NOT NULL, s.created_at DESC, (s.data->>'usd')::float8 DESC NULLS LAST
