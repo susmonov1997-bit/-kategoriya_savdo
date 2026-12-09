@@ -36,9 +36,14 @@ DIRECT = ("наман", "фарг", "фарғ", "ферг")
 _PO = re.compile(r"^\s*(?:биг|big|артчик|artchik|арт\s*чик|климат|climate)?\s*ишонч\s+", re.I)
 
 
+def _is_po(h) -> bool:
+    """«Номер заказа на поставку», «№ заказа на поставку», qisqa ko'rinishi «№-ЗаказаНаПствк»."""
+    k = re.sub(r"[^a-zа-яё]", "", str(h or "").lower())
+    return "заказана" in k and ("поставку" in k or "пствк" in k)
+
+
 def _po_col(headers) -> str | None:
-    """«Номер заказа на поставку» / «№ заказа на поставку» (Artel hisobotida ikkalasi ham uchraydi)."""
-    return next((h for h in headers if h and "заказа на поставку" in h and not h.startswith("№-")), None)
+    return next((h for h in headers if _is_po(h)), None)
 
 
 def is_ship_file(headers: set[str]) -> bool:
@@ -132,12 +137,14 @@ def _parse(data: bytes) -> tuple[pd.DataFrame, int]:
         if required:
             raise LoaderError(f"«{name}» ustuni yo'q")
         return None
-    po = _po_col(head)
-    if po is None:
+    # bir nechta bo'lishi mumkin (qisqa nusxasi — «Биг Ишонч Самарканд», bazasiz): «… с <baza> …» ko'p bo'lgani olinadi
+    pos = [i for i, h in enumerate(head) if _is_po(h)]
+    if not pos:
         raise LoaderError("«Номер заказа на поставку» ustuni yo'q")
+    po_i = max(pos, key=lambda i: (raw.iloc[hi + 1:, i].map(lambda v: " с " in str(v or "")).sum(), -i))
     c = {k: col(k, k in MUST) for k in ("ДатаДокум", "Материал", "Название", "КумулКлчЗк", "Цена нетто", "СтоимНетто",
                                          "Документ", "Поз.", "Статус", "ВТДк", "Вал.", "Торговый дом")}
-    c["Номер заказа на поставку"] = head.index(po)
+    c["Номер заказа на поставку"] = po_i
     body = raw.iloc[hi + 1:]
     g = lambda k: body.iloc[:, c[k]] if c[k] is not None else pd.Series([None] * len(body), index=body.index)  # noqa: E731
     df = pd.DataFrame({
