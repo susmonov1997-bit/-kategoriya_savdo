@@ -1106,6 +1106,11 @@ async def _ver_for(con, d):
                               "(SELECT min(ver) FROM matrix_hist))", d)
 
 
+_MXC = """mh AS MATERIALIZED (SELECT branch_id, product_id, category_id FROM matrix_hist WHERE ver = $2),
+mp AS MATERIALIZED (SELECT DISTINCT product_id FROM mh),
+mcat AS MATERIALIZED (SELECT DISTINCT category_id FROM mh)"""
+
+
 async def _calc_day(con, kind: str, d) -> None:
     ver = await _ver_for(con, d)
     async with con.transaction():
@@ -1124,58 +1129,66 @@ GROUP BY 2, 3, 4""", d, ver)
             k = "b" if kind == "p" else "w"
             await con.execute("DELETE FROM mx_osku WHERE kind = $1 AND snap_date = $2", k, d)
             rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to", d) or 0)
+            # MATERIALIZED CTE + hash join: NOT EXISTS / EXISTS korrelyatsiyali ko'rinishda planner qatorlarni
+            # noto'g'ri baholab nested loop tanlardi (real hajmda bir kun — daqiqalar)
             if ver is not None and kind == "p":
-                await con.execute("""
+                await con.execute(f"""
+WITH {_MXC},
+s AS MATERIALIZED (
+    SELECT s.branch_id, s.product_id, s.qty, s.cost_uzs FROM stock_branch s
+    LEFT JOIN mh ON mh.branch_id = s.branch_id AND mh.product_id = s.product_id
+    WHERE s.snap_date = $1 AND s.qty > 0 AND mh.product_id IS NULL)
 INSERT INTO mx_osku (kind, snap_date, category_id, product_id, qty, usd, inmx)
 SELECT 'b', $1, p.category_id, s.product_id, sum(s.qty),
-       COALESCE(sum(COALESCE(s.cost_uzs, 0)) / NULLIF($3::float8, 0), 0),
-       EXISTS (SELECT 1 FROM matrix_hist h2 WHERE h2.ver = $2 AND h2.product_id = s.product_id)
-FROM stock_branch s JOIN products p USING (product_id)
-WHERE s.snap_date = $1 AND s.qty > 0
-  AND p.category_id IN (SELECT DISTINCT category_id FROM matrix_hist WHERE ver = $2)
-  AND NOT EXISTS (SELECT 1 FROM matrix_hist h WHERE h.ver = $2 AND h.branch_id = s.branch_id
-                  AND h.product_id = s.product_id)
+       COALESCE(sum(COALESCE(s.cost_uzs, 0)) / NULLIF($3::float8, 0), 0), bool_or(mp.product_id IS NOT NULL)
+FROM s JOIN products p USING (product_id) JOIN mcat ON mcat.category_id = p.category_id
+LEFT JOIN mp ON mp.product_id = s.product_id
 GROUP BY 3, 4""", d, ver, rate)
             elif ver is not None:
                 await con.execute(f"""
-WITH wmx AS MATERIALIZED (SELECT DISTINCT b.warehouse_id, h.product_id FROM matrix_hist h
-         JOIN branches b ON b.id = h.branch_id WHERE h.ver = $2 AND b.warehouse_id IS NOT NULL)
+WITH {_MXC},
+wmx AS MATERIALIZED (SELECT DISTINCT b.warehouse_id, mh.product_id FROM mh
+         JOIN branches b ON b.id = mh.branch_id WHERE b.warehouse_id IS NOT NULL),
+s AS MATERIALIZED (
+    SELECT s.warehouse_id, s.product_id, s.qty, s.value_usd FROM stock_wh s
+    LEFT JOIN wmx ON wmx.warehouse_id = s.warehouse_id AND wmx.product_id = s.product_id
+    WHERE s.snap_date = $1 AND s.qty > 0 AND wmx.product_id IS NULL)
 INSERT INTO mx_osku (kind, snap_date, category_id, product_id, qty, usd, inmx)
 SELECT 'w', $1, p.category_id, s.product_id, sum(s.qty),
        COALESCE(sum(CASE WHEN s.value_usd / s.qty > {USD_MAX_UNIT} THEN s.value_usd / NULLIF($3::float8, 0)
-                         ELSE s.value_usd END), 0),
-       EXISTS (SELECT 1 FROM matrix_hist h2 WHERE h2.ver = $2 AND h2.product_id = s.product_id)
-FROM stock_wh s JOIN products p USING (product_id)
-WHERE s.snap_date = $1 AND s.qty > 0
-  AND p.category_id IN (SELECT DISTINCT category_id FROM matrix_hist WHERE ver = $2)
-  AND NOT EXISTS (SELECT 1 FROM wmx WHERE wmx.warehouse_id = s.warehouse_id AND wmx.product_id = s.product_id)
+                         ELSE s.value_usd END), 0), bool_or(mp.product_id IS NOT NULL)
+FROM s JOIN products p USING (product_id) JOIN mcat ON mcat.category_id = p.category_id
+LEFT JOIN mp ON mp.product_id = s.product_id
 GROUP BY 3, 4""", d, ver, rate)
         else:
             await con.execute("DELETE FROM mx_osum WHERE kind = $1 AND snap_date = $2", kind, d)
             rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to", d) or 0)
             if ver is not None and kind == "b":
-                await con.execute("""
+                await con.execute(f"""
+WITH {_MXC},
+s AS MATERIALIZED (
+    SELECT s.branch_id, s.product_id, s.qty, s.cost_uzs FROM stock_branch s
+    LEFT JOIN mh ON mh.branch_id = s.branch_id AND mh.product_id = s.product_id
+    WHERE s.snap_date = $1 AND s.qty > 0 AND mh.product_id IS NULL)
 INSERT INTO mx_osum (kind, snap_date, loc_id, category_id, brand, qty, usd)
 SELECT 'b', $1, s.branch_id, p.category_id, COALESCE(p.brand, '—'), sum(s.qty),
        COALESCE(sum(COALESCE(s.cost_uzs, 0)) / NULLIF($3::float8, 0), 0)
-FROM stock_branch s JOIN products p USING (product_id)
-WHERE s.snap_date = $1 AND s.qty > 0
-  AND p.category_id IN (SELECT DISTINCT category_id FROM matrix_hist WHERE ver = $2)
-  AND NOT EXISTS (SELECT 1 FROM matrix_hist h WHERE h.ver = $2 AND h.branch_id = s.branch_id
-                  AND h.product_id = s.product_id)
+FROM s JOIN products p USING (product_id) JOIN mcat ON mcat.category_id = p.category_id
 GROUP BY 3, 4, 5""", d, ver, rate)
             elif ver is not None:
                 await con.execute(f"""
-WITH wmx AS MATERIALIZED (SELECT DISTINCT b.warehouse_id, h.product_id FROM matrix_hist h
-         JOIN branches b ON b.id = h.branch_id WHERE h.ver = $2 AND b.warehouse_id IS NOT NULL)
+WITH {_MXC},
+wmx AS MATERIALIZED (SELECT DISTINCT b.warehouse_id, mh.product_id FROM mh
+         JOIN branches b ON b.id = mh.branch_id WHERE b.warehouse_id IS NOT NULL),
+s AS MATERIALIZED (
+    SELECT s.warehouse_id, s.product_id, s.qty, s.value_usd FROM stock_wh s
+    LEFT JOIN wmx ON wmx.warehouse_id = s.warehouse_id AND wmx.product_id = s.product_id
+    WHERE s.snap_date = $1 AND s.qty > 0 AND wmx.product_id IS NULL)
 INSERT INTO mx_osum (kind, snap_date, loc_id, category_id, brand, qty, usd)
 SELECT 'w', $1, s.warehouse_id, p.category_id, COALESCE(p.brand, '—'), sum(s.qty),
        COALESCE(sum(CASE WHEN s.value_usd / s.qty > {USD_MAX_UNIT} THEN s.value_usd / NULLIF($3::float8, 0)
                          ELSE s.value_usd END), 0)
-FROM stock_wh s JOIN products p USING (product_id)
-WHERE s.snap_date = $1 AND s.qty > 0
-  AND p.category_id IN (SELECT DISTINCT category_id FROM matrix_hist WHERE ver = $2)
-  AND NOT EXISTS (SELECT 1 FROM wmx WHERE wmx.warehouse_id = s.warehouse_id AND wmx.product_id = s.product_id)
+FROM s JOIN products p USING (product_id) JOIN mcat ON mcat.category_id = p.category_id
 GROUP BY 3, 4, 5""", d, ver, rate)
         await con.execute("""INSERT INTO mx_dsum_meta (kind, snap_date) VALUES ($1, $2)
                              ON CONFLICT (kind, snap_date) DO UPDATE SET computed_at = now()""", kind, d)
