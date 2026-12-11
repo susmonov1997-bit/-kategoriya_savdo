@@ -330,6 +330,22 @@ async def _options(f: Filters, request: Request, user: User = Depends(current_us
         dims = (["region", "cluster", "branch"] + (["category", "owner"] if multi else []) + ["brand", "status"]
                 + [f"attr:{s}" for s in attrs] + ["supg", "sup"])
         rows_by = await facet_rows(con, f, attrs, cats, dims, metrics=False, with_cmp=False)
+        # davrda savdosi yo'q qiymatlar ham (yangi / qo'lda tahrirlangan tovar, faqat qoldiqda bor) — oxirida, 0 bilan:
+        # aks holda masalan «Тури: Washtower» filtrda chiqmaydi, Qoldiq/Matritsa tablarida esa kerak
+        from api_queries import _attr_cols
+        prow = await con.fetch(f"""SELECT DISTINCT p.brand, COALESCE(p.status, '—') status {_attr_cols(attrs)}
+                                   FROM products p WHERE p.category_id = ANY($1::int[])""", cats)
+        for dim in ["brand", "status"] + [f"attr:{s}" for s in attrs]:
+            col = dim if not dim.startswith("attr:") else "d_a" + dim[5:]
+            have = {r["key"] for r in rows_by.get(dim, [])}
+            seen = set()
+            for r in prow:
+                v = r[col]
+                if v is None or v in have or v in seen:
+                    continue
+                seen.add(v)
+                rows_by.setdefault(dim, []).append({"key": v, "label": v, "amount": 0,
+                                                    "sort": r["s_a" + dim[5:]] if dim.startswith("attr:") else None})
         result = {}
         for dim in dims:
             rows = rows_by.get(dim, [])
