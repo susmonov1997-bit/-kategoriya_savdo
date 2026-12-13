@@ -55,10 +55,37 @@ def split_text(text: str, limit: int = TG_LIMIT) -> list[str]:
     return parts
 
 
-async def _chunks(bot: Bot, chat_id: int, text: str, kb=None) -> None:
-    parts = split_text(text)
+_QO, _QC = "<blockquote expandable>", "</blockquote>"
+
+
+def fold_parts(text: str, limit: int = TG_LIMIT, prefix: str = "") -> list[str]:
+    """Bot xabari: asosiy qism (birinchi bo'sh qatorgacha) ko'rinadi, qolgani yig'ilgan holda — Telegram'ning
+    «expandable blockquote»i (bosilsa ochiladi). Qisqa xabar (davomi 3 qatordan kam) — o'zgarishsiz.
+    Uzun bo'lsa bo'laklarga bo'linadi, har bo'lak o'z yig'ilgan blokida (teglar yopiq qoladi)."""
+    t = (text or "").strip("\n")
+    i = t.find("\n\n")
+    rest = t[i:].strip("\n") if i >= 0 else ""
+    if i < 0 or rest.count("\n") < 2 or "<blockquote" in t:
+        return split_text(prefix + t, limit)
+    head = prefix + t[:i]
+    room = limit - len(head) - len(_QO) - len(_QC) - 2
+    if room < 800:                               # sarlavhaning o'zi juda uzun — oddiy bo'lish
+        return split_text(prefix + t, limit)
+    chunks = split_text(rest, room)
+    out = [f"{head}\n{_QO}{chunks[0]}{_QC}"]
+    for c in split_text("\n".join(chunks[1:]), limit - len(_QO) - len(_QC)) if len(chunks) > 1 else []:
+        out.append(f"{_QO}{c}{_QC}")
+    return out
+
+
+async def send_folded(bot: Bot, chat_id: int, text: str, kb=None, prefix: str = "") -> None:
+    parts = fold_parts(text, prefix=prefix)
     for i, p in enumerate(parts):
         await bot.send_message(chat_id, p, reply_markup=kb if i == len(parts) - 1 else None)
+
+
+async def _chunks(bot: Bot, chat_id: int, text: str, kb=None, prefix: str = "") -> None:
+    await send_folded(bot, chat_id, text, kb, prefix)
 
 
 async def get_setting(pool, key: str) -> str | None:
@@ -139,7 +166,7 @@ async def broadcast_upload(pool: asyncpg.Pool, kind: str, report_text: str, uplo
         admins = [a for a in config.ADMIN_IDS if a != uploader_id]
         for a in admins:
             try:
-                await _chunks(bot, a, head + report_text)
+                await _chunks(bot, a, report_text, prefix=head)
                 if xlsx:
                     await bot.send_document(a, BufferedInputFile(xlsx, filename=file_name(rep)),
                                             caption=missing_caption(rep))

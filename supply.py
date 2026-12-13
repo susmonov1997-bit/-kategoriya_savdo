@@ -79,7 +79,8 @@ async def notify_signals(pool: asyncpg.Pool, bot=None) -> int:
     try:
         for uid in sorted(config.ADMIN_IDS):
             try:
-                await bot.send_message(uid, "\n".join(lines), reply_markup=kb)
+                from notify import send_folded
+                await send_folded(bot, uid, "\n".join(lines), kb)
             except Exception as ex:  # noqa: BLE001
                 log.warning("Signal xabari %s ga yuborilmadi: %s", uid, ex)
         await pool.execute("UPDATE supply_signals SET notified_at = now() WHERE id = ANY($1::int[])", [r["id"] for r in rows])

@@ -116,7 +116,8 @@ async def send_summary(pool: asyncpg.Pool, bot: Bot | None = None) -> int:
     try:
         for u in sorted(users):
             try:
-                await bot.send_message(u, text, reply_markup=_kb())
+                from notify import send_folded
+                await send_folded(bot, u, text, _kb())
                 n += 1
             except Exception as e:  # noqa: BLE001
                 log.warning("Qoldiq xulosasi (%s) ga yuborilmadi: %s", u, e)

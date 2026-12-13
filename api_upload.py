@@ -182,8 +182,8 @@ async def _notify(chat_id: int, text: str) -> None:
         from aiogram.enums import ParseMode
         bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            from notify import split_text
-            for p in split_text("📥 Mini App orqali yuklandi\n\n" + text):
+            from notify import fold_parts
+            for p in fold_parts(text, prefix="📥 Mini App orqali yuklandi\n\n"):
                 await bot.send_message(chat_id, p)
         finally:
             await bot.session.close()
@@ -284,10 +284,10 @@ async def _send_doc(chat_id: int, text: str, data: bytes, fname: str, caption: s
         from aiogram.client.default import DefaultBotProperties
         from aiogram.enums import ParseMode
         from aiogram.types import BufferedInputFile
-        from notify import split_text
+        from notify import fold_parts
         bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            for p in split_text(text):
+            for p in fold_parts(text):
                 await bot.send_message(chat_id, p)
             await bot.send_document(chat_id, BufferedInputFile(data, filename=fname), caption=caption)
         finally:

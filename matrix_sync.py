@@ -555,7 +555,8 @@ async def _notify_admins(text: str, kb=None) -> None:
     try:
         for uid in config.ADMIN_IDS:
             try:
-                await bot.send_message(uid, text, reply_markup=kb)
+                from notify import send_folded
+                await send_folded(bot, uid, text, kb)
             except Exception as e:  # noqa: BLE001
                 log.warning("Matritsa xabari %s ga yuborilmadi: %s", uid, e)
     finally:

@@ -38,8 +38,8 @@ TG_LIMIT = 4000  # xabar uzunligi zaxira bilan
 
 
 async def send_long(m: Message, text: str) -> None:
-    from notify import split_text
-    for p in split_text(text, TG_LIMIT):
+    from notify import fold_parts
+    for p in fold_parts(text, TG_LIMIT):      # asosiy qism ko'rinadi, qolgani yig'ilgan (bosilsa ochiladi)
         await m.answer(p)
 
 
