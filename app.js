@@ -3318,7 +3318,7 @@ async function stockHist(box, extra, key, compact) {
 function srchWire(host) {
   const i = $('qSrch'); if (!i) return;
   let tm = null;
-  i.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { QS.q = i.value.trim(); QS.sr = null; QS.srOpen = null; stockSearch(); }, 400); };
+  i.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { QS.q = i.value.trim(); QS.sr = null; QS.srOpen = null; QS.srAll = false; stockSearch(); }, 400); };
   i.onkeydown = e => { if (e.key === 'Enter') { clearTimeout(tm); QS.q = i.value.trim(); QS.sr = null; stockSearch(); i.blur(); } };
   const x = $('qSrchX'); if (x) x.onclick = () => { QS.q = ''; QS.sr = null; QS.srShow = false; renderOverview(host); };
 }
@@ -3327,13 +3327,15 @@ async function stockSearch() {
   const q = QS.q || '';
   if (q.length < 2) { box.innerHTML = ''; if (ov) ov.hidden = false; return; }
   if (ov) ov.hidden = true;
-  if (!QS.sr || QS.sr.q !== q) {
+  if (!QS.sr || QS.sr.q !== q || QS.sr.all !== !!QS.srAll) {
     box.innerHTML = `<div class="empty">Qidirilmoqda…</div>`;
-    try { const r = await api('stock/search', {...stockFilters(), q}); if (QS.q !== q) return; QS.sr = r; }
+    try { const r = await api('stock/search', {...stockFilters(), q, all: !!QS.srAll}); if (QS.q !== q) return; QS.sr = r; QS.sr.all = !!QS.srAll; }
     catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   }
   const r = QS.sr, shortW = n => (n || '').replace(/ омбори$/, '');
-  if (!r.items.length) { box.innerHTML = `<div class="card"><div class="empty">«${esc(q)}» bo'yicha tovar topilmadi (tanlangan kategoriya / filtr ichida)</div></div>`; return; }
+  const zBtn = r.zero ? `<button class="more" id="qSrAll">${QS.srAll ? `Qoldig'i yo'qlarini yashirish (${r.zero})` : `+ qoldig'i yo'q yana ${r.zero} ta tovar — ko'rsatish`}</button>` : '';
+  const zWire = () => { const z = $('qSrAll'); if (z) z.onclick = () => { QS.srAll = !QS.srAll; QS.srOpen = null; stockSearch(); }; };
+  if (!r.items.length) { box.innerHTML = `<div class="card"><div class="empty">«${esc(q)}» bo'yicha ${r.zero ? "qoldig'i bor tovar yo'q" : 'tovar topilmadi (tanlangan kategoriya / filtr ichida)'}</div>${zBtn}</div>`; zWire(); return; }
   box.innerHTML = `<div class="sec"><h2>🔍 «${esc(q)}»</h2><span class="hint">${r.items.length} ta tovar</span></div><div class="qact">${r.items.map(x => {
     const open = QS.srOpen === x.pid;
     const whl = x.whs.map(w => `${esc(shortW(w.name))} ${nf0.format(w.qty)}${w.t ? ` · 🚚 ${nf0.format(w.t)}` : ''}${w.o ? ` · 📝 ${nf0.format(w.o)}` : ''}`).join(' | ');
@@ -3343,7 +3345,8 @@ async function stockSearch() {
         <span class="h">Filiallar (${x.nb} tasida bor${x.oos ? `, ${x.oos} tasida 0` : ''}): ${top || '—'}${x.nb > 6 ? ' …' : ''}</span>
         <span class="h">Savdo ${nf1.format(x.sd || 0)} dona/kun · filiallarda ${nf0.format(x.br)} · omborlarda ${nf0.format(x.wh)}</span>
         <span class="qbtn2"><button data-sb="${x.pid}">Filiallar ro'yxati ›</button><button data-sh="${x.pid}">Dinamika ›</button></span></span></div>` : ''}`;
-  }).join('')}</div><p class="foot">Qidiruv — tanlangan kategoriya va filtr ichida; model nomining bir qismi yoki tovar ID.</p>`;
+  }).join('')}${zBtn}</div><p class="foot">Qidiruv — tanlangan kategoriya va filtr ichida; model nomining bir qismi yoki tovar ID. Qoldig'i bor (filial yoki omborda) tovarlar ko'rsatiladi${r.zero ? ", qoldig'i yo'qlari — pastdagi tugma bilan" : ''}.</p>`;
+  zWire();
   box.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { const k = +b.dataset.sp; QS.srOpen = QS.srOpen === k ? null : k; stockSearch(); });
   box.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => {
     const x = r.items.find(i => i.pid === +b.dataset.sb);

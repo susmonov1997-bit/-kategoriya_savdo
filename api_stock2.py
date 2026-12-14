@@ -380,6 +380,7 @@ WHERE e.sale_date BETWEEN {A0}::date + 14 AND {B} AND e.branch_id IN (SELECT bra
 # ---------------------------------------------------------------------------
 class SearchReq(StockReq):
     q: str = Field("", max_length=60)
+    all: bool = False           # qoldig'i yo'q (filial va omborlarda 0) tovarlarni ham ko'rsatish
 
 
 def _fold(s: str) -> str:
@@ -401,14 +402,23 @@ async def stock_search(req: SearchReq, request: Request, user: User = Depends(cu
             w = s.ctes()
             Q = s.p(qs)
             E = s.p(_end(sn["b"] or sn["w"], ls) or req.date_to)
-            found = await con.fetch(f"""WITH {w},
+            SB, SW = s.p(sn["b"]), s.p(sn["w"])
+            # qoldig'i bor (filial yoki omborda, oxirgi qoldiq sanasida) tovarlar; qoldig'i 0 lari — faqat «hammasi» bilan
+            allm = await con.fetch(f"""WITH {w},
 m AS (SELECT product_id, pname, brand, cname FROM pd
       WHERE regexp_replace(lower(pname), '[^[:alnum:]]', '', 'g') LIKE '%' || {Q} || '%' OR product_id::text = {Q}),
 sl AS (SELECT product_id, sum(qty) q FROM sales_fact WHERE sale_date > {E}::date - {WINDOW}
-       AND product_id IN (SELECT product_id FROM m) GROUP BY 1)
-SELECT m.*, coalesce(sl.q, 0)::float8 q FROM m LEFT JOIN sl USING (product_id) ORDER BY q DESC, pname LIMIT 15""", *s.params)
+       AND product_id IN (SELECT product_id FROM m) GROUP BY 1),
+sk AS (SELECT product_id FROM stock_branch WHERE snap_date = {SB}::date AND qty > 0
+         AND product_id IN (SELECT product_id FROM m) AND branch_id IN (SELECT branch_id FROM bb)
+       UNION SELECT product_id FROM stock_wh WHERE snap_date = {SW}::date AND qty > 0
+         AND product_id IN (SELECT product_id FROM m))
+SELECT m.*, coalesce(sl.q, 0)::float8 q, m.product_id IN (SELECT product_id FROM sk) has
+FROM m LEFT JOIN sl USING (product_id) ORDER BY has DESC, q DESC, pname LIMIT 300""", *s.params)
+            n_zero = sum(1 for r in allm if not r["has"])
+            found = [r for r in allm if r["has"] or req.all][:15]
             if not found:
-                return {"items": [], "q": req.q}
+                return {"items": [], "q": req.q, "zero": n_zero}
             pids = [r["product_id"] for r in found]
             s2 = _SQL(req, cats, attrs)
             w2 = s2.ctes()
@@ -470,8 +480,9 @@ SELECT warehouse_id, product_id, sum(qty)::float8 q FROM stock_wh WHERE snap_dat
                               "whs": [{"name": whn.get(k), "qty": v[0], "t": v[1], "o": v[2]}
                                       for k, v in sorted(wsum.items(), key=lambda kv: -(kv[1][0] + kv[1][1] + kv[1][2]))],
                               "branches": blist})
-            return {"items": items, "q": req.q, "snap": {k: (v.isoformat() if v else None) for k, v in sn.items()}}
-    payload = {**req.model_dump(mode="json", include=S._SK), "q": qs, "today": _today().isoformat()}
+            return {"items": items, "q": req.q, "zero": n_zero,
+                    "snap": {k: (v.isoformat() if v else None) for k, v in sn.items()}}
+    payload = {**req.model_dump(mode="json", include=S._SK), "q": qs, "all": req.all, "today": _today().isoformat()}
     return await _M().cached(request, user, "stock_search", payload, run)
 
 
