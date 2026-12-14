@@ -83,6 +83,27 @@ def canon_col(cat: str | None, col: str) -> str:
     return ATTR_ALIASES.get((_norm(cat), k)) or ATTR_ALIASES.get(("", k)) or col
 
 
+_DROP = object()
+
+
+def _value_aliases() -> dict:
+    from attr_values import VALUE_SRC
+    return {(_norm(c), _norm(a), _norm(o)): (_DROP if n is None else n) for c, a, o, n in VALUE_SRC}
+
+
+VALUE_ALIASES = _value_aliases()
+
+
+def canon_val(cat: str | None, col: str, val: Any) -> Any:
+    """Qiymat bir xil yozuvga (030_attr_values.sql bilan bir xil); None — qiymat o'chiriladi."""
+    if not isinstance(val, (str, int, float)):
+        return val
+    n = VALUE_ALIASES.get((_norm(cat), _norm(col), _norm(str(val))))
+    if n is None:
+        return val
+    return None if n is _DROP else n
+
+
 def _canon_cols(cols: list[str]) -> list[str]:
     """Fayl ustunlari → yangi nomlar (tartib saqlanadi); kategoriyaga xos nom o'zgarishida eski nom ham qoladi."""
     out: list[str] = []
@@ -170,7 +191,10 @@ def parse_products(data: bytes) -> ProductsParseResult:
             num = to_number(v) if not isinstance(v, str) else None
             val = num if num is not None else clean_text(v)
             if val is not None:
-                raw_attrs[canon_col(cat, col)] = val
+                cc = canon_col(cat, col)
+                val = canon_val(cat, cc, val)
+                if val is not None:
+                    raw_attrs[cc] = val
 
         p = ParsedProduct(
             product_id=pid, name=name, grp=(clean_text(rec.get(COL_GROUP)) or DEFAULT_GROUP).upper(),
@@ -349,9 +373,13 @@ async def _write(con: asyncpg.Connection, parsed: ProductsParseResult, upload_id
             for col, v in p.raw_attrs.items():
                 vc.setdefault(col, []).append(v)
 
-        header_names = {_norm(split_name_unit(c)[0]) for c in parsed.attr_cols if attr_slot(c) is None}
+        # eski (pozitsion) format — faqat BARCHA xususiyat ustunlari «Подкатегория / N-Субкатегория» bo'lsa; nomli faylda
+        # «Подкатегория» oddiy nom (aks holda u 0-slotdagi boshqa xususiyat — masalan «Ранги» — ustiga yozilardi)
+        legacy_mode = all(attr_slot(c) is not None for c in parsed.attr_cols)
+        lslot = (lambda c: attr_slot(c)) if legacy_mode else (lambda c: None)
+        header_names = {_norm(split_name_unit(c)[0]) for c in parsed.attr_cols if lslot(c) is None}
         header_cols = {_norm(c) for c in parsed.attr_cols}
-        legacy_slots = {s for c in parsed.attr_cols if (s := attr_slot(c)) is not None}
+        legacy_slots = {s for c in parsed.attr_cols if (s := lslot(c)) is not None}
         slot_of: dict[tuple[int, str], int] = {}               # (cid, ustun) → slot
         dtype_of: dict[tuple[int, int], str] = {}
         new_attrs, hidden, restored, changed = [], [], [], []
@@ -361,7 +389,7 @@ async def _write(con: asyncpg.Connection, parsed: ProductsParseResult, upload_id
             cols = [c for c in parsed.attr_cols if c in vc]      # shu kategoriyada qiymati bor ustunlar
             for pos, col in enumerate(cols):
                 vals = vc[col]
-                legacy = attr_slot(col)
+                legacy = lslot(col)
                 if legacy is not None:                         # eski format: tartib raqami bo'yicha
                     name, unit = col, None
                     d = next((x for x in cdefs if x["slot"] == legacy), None)
