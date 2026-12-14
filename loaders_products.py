@@ -60,6 +60,41 @@ def _norm(s: str | None) -> str:
     return re.sub(r"\s+", " ", (s or "")).strip().lower()
 
 
+# Bir xil ma'noli xususiyat ustunlari — bitta nom (029_attr_names.sql bilan bir xil; 2026-12-14 tasdiqlangan).
+# Kalit: (kategoriya — '' bo'lsa hammasi, eski ustun nomi) → yangi ustun nomi. Eski nomli fayl ham shu xususiyatga tushadi.
+_ALIAS_SRC = [
+    ("", "Turi", "Тури"), ("", "Ранг", "Ранги"),
+    ("", "Хажми (л)", "Хажми (литр)"), ("", "Хажм (л)", "Хажми (литр)"), ("", "Хажм (литр)", "Хажми (литр)"),
+    ("", "Хажми", "Хажми (литр)"),
+    ("", "Куввати", "Куввати (Вт)"), ("", "Кувват", "Куввати (Вт)"),
+    ("", "Корпус", "Корпуси"),
+    ("", "Урнатилиши", "Ўрнатилиш тури"), ("", "Урнатилиш тури", "Ўрнатилиш тури"),
+    ("", "Майдон (кв*2)", "Майдон (м²)"),
+    ("", "1-Суб: Бренд", "Bluetooth"), ("", "2-Суб: Bluetooth", "Аккумулятор"),
+    ("Ҳаво намлагичлари", "Кв*2", "Майдон (м²)"),
+    ("Иситгичлар", "Кв*2", "Куввати (Вт)"), ("Иситгичлар", "Размери", "Тузилиши"),
+    ("Печка шкафлар", "Размери", "Хажми (литр)"),
+]
+ATTR_ALIASES = {(_norm(c), _norm(o)): n for c, o, n in _ALIAS_SRC}
+
+
+def canon_col(cat: str | None, col: str) -> str:
+    k = _norm(col)
+    return ATTR_ALIASES.get((_norm(cat), k)) or ATTR_ALIASES.get(("", k)) or col
+
+
+def _canon_cols(cols: list[str]) -> list[str]:
+    """Fayl ustunlari → yangi nomlar (tartib saqlanadi); kategoriyaga xos nom o'zgarishida eski nom ham qoladi."""
+    out: list[str] = []
+    for c in cols:
+        g = ATTR_ALIASES.get(("", _norm(c)))
+        cand = [g] if g else [c] + [n for (cat, o), n in ATTR_ALIASES.items() if cat and o == _norm(c)]
+        for x in cand:
+            if x not in out:
+                out.append(x)
+    return out
+
+
 def attr_slot(col: str) -> int | None:
     if col.lower() == "подкатегория":
         return 0
@@ -113,7 +148,7 @@ def parse_products(data: bytes) -> ProductsParseResult:
     names = list(base_of.values())
     dup_cols = {c for c, n in base_of.items() if names.count(n) > 1}
 
-    res = ProductsParseResult(products={}, attr_cols=attr_cols, rows_total=len(df))
+    res = ProductsParseResult(products={}, attr_cols=_canon_cols(attr_cols), rows_total=len(df))
     seen_rows: dict[int, list[ParsedProduct]] = {}
 
     for rec in df.to_dict("records"):
@@ -135,7 +170,7 @@ def parse_products(data: bytes) -> ProductsParseResult:
             num = to_number(v) if not isinstance(v, str) else None
             val = num if num is not None else clean_text(v)
             if val is not None:
-                raw_attrs[col] = val
+                raw_attrs[canon_col(cat, col)] = val
 
         p = ParsedProduct(
             product_id=pid, name=name, grp=(clean_text(rec.get(COL_GROUP)) or DEFAULT_GROUP).upper(),
@@ -332,7 +367,7 @@ async def _write(con: asyncpg.Connection, parsed: ProductsParseResult, upload_id
                     d = next((x for x in cdefs if x["slot"] == legacy), None)
                 else:                                          # yangi format: nomi bo'yicha
                     name, unit = split_name_unit(col)
-                    d = next((x for x in cdefs if x["slot"] not in used and
+                    d = next((x for x in sorted(cdefs, key=lambda x: not x["is_filter"]) if x["slot"] not in used and
                               (_norm(x["name"]) == _norm(name) or _norm(x["source_col"]) == _norm(col))), None)
                 auto = _auto_type(vals)
                 label = f"{cat_name[cid]} → {name if legacy is None else (d['name'] if d else col)}"
