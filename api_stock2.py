@@ -632,3 +632,93 @@ async def stock_wh_export(req: WhReq, request: Request, user: User = Depends(cur
     finally:
         await bot.session.close()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Kategoriya → Brend → Tovar daraxti (Qoldiq → «Kategoriyalar») va tovar varag'i (kirim narxi)
+@router.post("/skus")
+async def stock_skus(req: StockReq, request: Request, user: User = Depends(current_user)):
+    """SKU bo'yicha qoldiq (filial + ombor) — frontend kategoriya/brend/tovar bo'yicha yig'adi.
+    rows: [id, kategoriya, brend, nom, filial dona, filial so'm (tannarx), ombor dona, ombor so'm (A narx × kurs),
+           30 kun savdo, 7 kun savdo, kirim narxi $/dona (filial tannarxi ÷ kurs), A narx $/dona]"""
+    async def run():
+        x = await S.sku_data(request, user, req)
+        if not x:
+            return {"snap": None, "rows": []}
+        rate = x["rate"] or 0
+        Z: dict = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        for r in x["br"]:
+            z = Z[r["product_id"]]
+            z[0] += r["sq"]
+            z[1] += r["sv"]
+            z[4] += r["q30"]
+            z[5] += r["q7"]
+        for r in x["wh"]:
+            z = Z[r["product_id"]]
+            z[2] += r["wq"]
+            z[3] += r["wv"]
+        rows = []
+        for pid, z in Z.items():
+            if z[0] <= 0 and z[2] <= 0:
+                continue
+            p = x["prod"].get(pid) or {}
+            kn = z[1] / z[0] / rate if z[0] > 0 and rate else None
+            an = z[3] / z[2] if z[2] > 0 else None
+            rows.append([pid, p.get("cat") or '—', p.get("brand") or '—', p.get("name") or f"ID {pid}",
+                         round(z[0], 2), round(z[1]), round(z[2], 2), round(z[3] * rate), round(z[4], 2), round(z[5], 2),
+                         _r(kn, 2) if kn else None, _r(an, 2) if an else None])
+        return {"snap": {k: (v.isoformat() if v else None) for k, v in x["sn"].items()}, "rate": rate, "rows": rows}
+    return await _M().cached(request, user, "stock_skus", req.model_dump(mode="json", include=S._SK), run)
+
+
+class CardReq(StockReq):
+    pid: int
+
+
+@router.post("/sku_card")
+async def stock_sku_card(req: CardReq, request: Request, user: User = Depends(current_user)):
+    """Tovar varag'i: kirim narxi (filial tannarxi o'rtacha, oxirgi kirim, A narx, filialdagi sotuv narxi) va
+    oxirgi 60 kun kirimlari. Narxlar — butun tarmoq bo'yicha (joy filtri ta'sir qilmaydi)."""
+    async def run():
+        async with request.app.state.pool.acquire() as con:
+            cats, _a = await _ctx(con, req, user)
+            p = await con.fetchrow("""SELECT p.product_id, p.name, p.brand, p.category_id, c.name cat FROM products p
+                                      JOIN categories c ON c.id = p.category_id WHERE p.product_id = $1""", req.pid)
+            if not p or p["category_id"] not in set(cats):
+                raise HTTPException(404, "Tovar topilmadi")
+            sn = await snapshots(con, req.date_to)
+            rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to",
+                                            sn["w"] or sn["b"] or req.date_to) or 0)
+            b = await con.fetchrow("""SELECT sum(qty)::float8 q, sum(cost_uzs)::float8 c, sum(price_uzs)::float8 pr,
+                                             count(*) FILTER (WHERE qty > 0) nb
+                                      FROM stock_branch WHERE snap_date = $1 AND product_id = $2 AND qty > 0""",
+                                   sn["b"], req.pid) if sn["b"] else None
+            w = await con.fetchrow("""SELECT sum(qty)::float8 q, sum(value_usd)::float8 v FROM stock_wh
+                                      WHERE snap_date = $1 AND product_id = $2 AND qty > 0""", sn["w"], req.pid) if sn["w"] else None
+            ls = sn["sales_to"]
+            sl = await con.fetchrow("""SELECT sum(qty)::float8 q, sum(amount)::float8 a FROM sales_fact
+                                       WHERE product_id = $1 AND sale_date > $2::date - 30 AND sale_date <= $2::date AND qty > 0""",
+                                    req.pid, ls) if ls else None
+            rec = await con.fetch("""SELECT r.rec_date, w.name wh, r.supplier, sum(r.qty)::float8 q, sum(r.value_usd)::float8 v
+                                     FROM wh_receipts r JOIN warehouses w ON w.id = r.warehouse_id
+                                     WHERE r.product_id = $1 AND r.rec_date > (SELECT max(rec_date) FROM wh_receipts) - 60
+                                     GROUP BY 1, 2, 3 ORDER BY 1 DESC, 4 DESC LIMIT 20""", req.pid)
+            last = rec[0] if rec else await con.fetchrow(
+                """SELECT r.rec_date, w.name wh, r.supplier, sum(r.qty)::float8 q, sum(r.value_usd)::float8 v
+                   FROM wh_receipts r JOIN warehouses w ON w.id = r.warehouse_id WHERE r.product_id = $1
+                   GROUP BY 1, 2, 3 ORDER BY 1 DESC LIMIT 1""", req.pid)
+        bq = (b["q"] or 0) if b else 0
+        cost_u = (b["c"] or 0) / bq if bq else None                 # so'm / dona
+        price_u = (sl["a"] / sl["q"]) if sl and sl["q"] and sl["a"] else None   # o'rtacha sotuv narxi (30 kun savdosi)
+        wq = (w["q"] or 0) if w else 0
+        a_u = (w["v"] or 0) / wq if wq and w["v"] else None          # $ / dona
+        unit = lambda r: (r["v"] / r["q"]) if r and r["q"] and r["v"] else None  # noqa: E731
+        return {"pid": req.pid, "name": p["name"], "brand": p["brand"], "cat": p["cat"], "rate": rate,
+                "snap": {k: (v.isoformat() if v else None) for k, v in sn.items()},
+                "cost_uzs": cost_u, "cost_usd": (cost_u / rate) if cost_u and rate else None,
+                "price_uzs": price_u, "a_usd": a_u, "bq": bq, "wq": wq, "nb": (b["nb"] if b else 0),
+                "last": {"date": last["rec_date"].isoformat(), "wh": last["wh"], "sup": last["supplier"],
+                         "usd": unit(last), "qty": last["q"]} if last else None,
+                "rec": [[r["rec_date"].isoformat(), r["wh"], r["supplier"], r["q"], unit(r)] for r in rec]}
+    payload = {**req.model_dump(mode="json", include=S._SK), "pid": req.pid}
+    return await _M().cached(request, user, "stock_card", payload, run)

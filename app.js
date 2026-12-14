@@ -3213,9 +3213,7 @@ async function renderOverview(host) {
   host.querySelectorAll('[data-list]').forEach(b => b.onclick = () => openDetail({list: b.dataset.list}));
   host.querySelectorAll('.qw').forEach(b => b.onclick = () => openDetail({loc_type: 'w', loc_id: +b.dataset.w}));
   host.querySelectorAll('.qr').forEach(b => b.onclick = () => openDetail({loc_type: 'region', loc_id: +b.dataset.r}));
-  host.querySelectorAll('[data-qc]').forEach(b => b.onclick = () => {
-    const k = b.dataset.qc; st.f.category = new Set([k]); remember('category', k, b.dataset.qn); resetView(); load();
-  });
+  qTreeWire(host);
   $('qWs').onchange = e => { QS.wsort = e.target.value; renderOverview(host); };
   const wx = $('qWxB'); if (wx) wx.onclick = () => stockWhExport(wx, $('qWx').value ? +$('qWx').value : null);
   stockHist($('qHist'), {}, null, true);       // jami qoldiq ostida — doim ochiq
@@ -3260,17 +3258,101 @@ function actBlock(l, a, zd) {
 // ---------------------------------------------------------------- kategoriyalar bo'yicha qoldiq
 function catBlock(cs) {
   if (!cs && QS.exWait) return foldSec('cat', 'Kategoriyalar', 'hisoblanmoqda…', `<div class="card"><div class="empty">Hisoblanmoqda…</div></div>`);
-  if (!cs || cs.length < 2) return '';
-  const chg = c => c.chg == null || Math.abs(c.chg) < 1 ? '' : `<span class="hint">${c.chg > 0 ? '▲' : '▼'} ${nf0.format(Math.abs(c.chg))}% hafta</span>`;
-  // har katakda: asosiy — tanlangan ko'rsatkich (so'm/$ yoki dona), ostida — ikkinchisi
-  const cell = (q, v) => MQ() ? `<b>${nf0.format(q)}</b><small>${smoney(v)}</small>` : `<b>${smoney(v)}</b><small>${nf0.format(q)} dona</small>`;
+  if (!cs || !cs.length) return '';
   const T = cs.reduce((t, c) => ({br: t.br + c.br, wh: t.wh + c.wh, bv: t.bv + (c.br_value || 0), wv: t.wv + (c.wh_value || 0)}), {br: 0, wh: 0, bv: 0, wv: 0});
-  const body = `<div class="qcg"><div class="cg h"><span>Kategoriya</span><span>Filialda</span><span>Omborda</span><span>kunga</span></div>
-    ${cs.map(c => `<button class="cg" data-qc="${c.id}" data-qn="${esc(c.name)}"><span><b>${esc(c.name)}</b>${chg(c)}${c.oos ? `<span class="hint">OOS ${nf0.format(c.oos)}</span>` : ''}</span>
-      <span>${cell(c.br, c.br_value || 0)}</span><span>${cell(c.wh, c.wh_value || 0)}</span><span><span class="qp ${dCls(c.days)}">${c.days == null ? '—' : nf0.format(Math.round(c.days))}</span></span></button>`).join('')}
-    <div class="cg tot"><span><b>Jami</b></span><span>${cell(T.br, T.bv)}</span><span>${cell(T.wh, T.wv)}</span><span></span></div></div>
-    <div class="hint">Bossangiz — shu kategoriya bilan filtrlanadi. Filialda — tannarxda, omborda — A narx × kurs. «kunga» — filial + ombor qoldig'i ÷ kunlik savdo.</div>`;
-  return foldSec('cat', 'Kategoriyalar', `${cs.length} ta · filial ${MQ() ? nf0.format(T.br) : smoney(T.bv)} · ombor ${MQ() ? nf0.format(T.wh) : smoney(T.wv)}`, body);
+  const body = `<div class="qthd"><span class="gsw" id="qtM">${[['cat', 'Kategoriya'], ['brand', 'Brend'], ['sku', 'Tovar']].map(([k, l]) => `<button data-m="${k}" aria-pressed="${QT.mode === k}">${l}</button>`).join('')}</span></div>
+    <div id="qTree"><div class="card"><div class="empty">Yuklanmoqda…</div></div></div>
+    <div class="hint">Kategoriya → brend → tovar. Filialda — tannarxda, omborda — A narx × kurs; «kunga» — filial + ombor qoldig'i ÷ kunlik savdo. Tovar qatorida — kirim narxi (1 dona, filial tannarxi ÷ kurs) va A narx; bossangiz — kirim narxi tafsiloti va qoldiq.</div>`;
+  return foldSec('cat', cs.length > 1 ? 'Kategoriyalar' : 'Brend va tovarlar', `${cs.length > 1 ? cs.length + ' ta · ' : ''}filial ${MQ() ? nf0.format(T.br) : smoney(T.bv)} · ombor ${MQ() ? nf0.format(T.wh) : smoney(T.wv)}`, body);
+}
+// Kategoriya → Brend → Tovar daraxti (/api/stock/skus): ma'lumot bir marta olinadi, guruhlash — shu yerda
+const QT = {mode: 'cat', open: new Set(), lim: {}, d: null, key: null, seq: 0};
+function qtDays(st, q30, q7) {           // api_stock._days_eff bilan bir xil
+  const d30 = q30 > 0 ? st / (q30 / 30) : null;
+  if (q7 >= 3) { const d7 = st / (q7 / 7); return d30 == null ? d7 : Math.min(d30, d7); }
+  return d30;
+}
+async function qTree() {
+  const box = $('qTree'); if (!box) return;
+  const F = stockFilters(), key = JSON.stringify(F);
+  if (!QT.d || QT.key !== key) {
+    const seq = ++QT.seq;
+    try { const d = await api('stock/skus', F); if (seq !== QT.seq) return; QT.d = d; QT.key = key; QT.open.clear(); QT.lim = {}; }
+    catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  }
+  qTreeDraw();
+}
+function qTreeDraw() {
+  const box = $('qTree'); if (!box || !QT.d) return;
+  const R = QT.d.rows, q = MQ();
+  if (!R.length) { box.innerHTML = `<div class="card"><div class="empty">Qoldiq yo'q</div></div>`; return; }
+  const nz = () => ({bq: 0, bv: 0, wq: 0, wv: 0, q30: 0, q7: 0, n: 0});
+  const add = (g, r) => { g.bq += r[4]; g.bv += r[5]; g.wq += r[6]; g.wv += r[7]; g.q30 += r[8]; g.q7 += r[9]; g.n++; };
+  const grp = (rows, f) => { const M = new Map(); for (const r of rows) { const k = f(r); const g = M.get(k) || {k, ...nz(), rows: []}; add(g, r); g.rows.push(r); M.set(k, g); } return [...M.values()]; };
+  const val = g => (q ? g.bq + g.wq : g.bv + g.wv);
+  const sortG = a => a.sort((x, y) => val(y) - val(x));
+  const sortR = a => a.slice().sort((x, y) => (q ? y[4] + y[6] - x[4] - x[6] : y[5] + y[7] - x[5] - x[7]));
+  const cell = (qq, v) => (q ? `<b>${nf0.format(qq)}</b><small>${qq ? smoney(v) : '—'}</small>` : `<b>${qq ? smoney(v) : '—'}</b><small>${nf0.format(qq)} dona</small>`);
+  const days = g => { const d = qtDays(g.bq + g.wq, g.q30, g.q7); return `<span class="qp ${dCls(d)}">${d == null ? '—' : nf0.format(Math.round(d))}</span>`; };
+  const gRow = (g, k, lvl, sub) => { const op = QT.open.has(k);
+    return `<button class="cg qt l${lvl}" data-qt="${esc(k)}"><span><b>${op ? '▾' : '▸'} ${esc(g.k)}</b>${sub ? `<span class="hint">${sub}</span>` : ''}</span><span>${cell(g.bq, g.bv)}</span><span>${cell(g.wq, g.wv)}</span><span>${days(g)}</span></button>`; };
+  const sRow = (r, lvl) => { const g = {bq: r[4], bv: r[5], wq: r[6], wv: r[7], q30: r[8], q7: r[9]};
+    const pr = [r[10] != null ? `kirim $${nf0.format(r[10])}` : '', r[11] != null ? `A $${nf0.format(r[11])}` : ''].filter(Boolean).join(' · ');
+    return `<button class="cg qt l${lvl} sku" data-qs="${r[0]}"><span><span class="qtn">${esc(r[3])}</span>${pr ? `<span class="kn">${pr}</span>` : ''}</span><span>${cell(g.bq, g.bv)}</span><span>${cell(g.wq, g.wv)}</span><span>${days(g)}</span></button>`; };
+  const skus = (rows, k, lvl) => { const lim = QT.lim[k] || 30, rs = sortR(rows);
+    return rs.slice(0, lim).map(r => sRow(r, lvl)).join('') + (rs.length > lim ? `<button class="cg qtmore" data-qm="${esc(k)}">yana ${rs.length - lim} ta SKU</button>` : ''); };
+  const brands = (rows, k0, lvl) => sortG(grp(rows, r => r[2])).map(b => { const k = k0 + '|b:' + b.k;
+    return gRow(b, k, lvl, `${b.n} SKU`) + (QT.open.has(k) ? skus(b.rows, k, lvl + 1) : ''); }).join('');
+  const cats = grp(R, r => r[1]);
+  let body;
+  if (QT.mode === 'sku') body = skus(R, 'all', 1);
+  else if (QT.mode === 'brand' || cats.length === 1) body = brands(R, 'B', 1);
+  else body = sortG(cats).map(c => { const k = 'c:' + c.k;
+    return gRow(c, k, 1, '') + (QT.open.has(k) ? brands(c.rows, k, 2) : ''); }).join('');
+  const T = nz(); R.forEach(r => add(T, r));
+  box.innerHTML = `<div class="qcg qtree"><div class="cg h"><span>${{cat: 'Kategoriya / brend / tovar', brand: 'Brend / tovar', sku: `Tovar · ${R.length} SKU`}[QT.mode]}</span><span>Filialda</span><span>Omborda</span><span>kunga</span></div>
+    ${body}<div class="cg tot"><span><b>Jami</b></span><span>${cell(T.bq, T.bv)}</span><span>${cell(T.wq, T.wv)}</span><span>${days(T)}</span></div></div>`;
+  box.querySelectorAll('[data-qt]').forEach(b => b.onclick = () => { const k = b.dataset.qt; QT.open.has(k) ? QT.open.delete(k) : QT.open.add(k); qTreeDraw(); });
+  box.querySelectorAll('[data-qm]').forEach(b => b.onclick = () => { const k = b.dataset.qm; QT.lim[k] = (QT.lim[k] || 30) + 50; qTreeDraw(); });
+  box.querySelectorAll('[data-qs]').forEach(b => b.onclick = () => qCard(+b.dataset.qs));
+}
+function qTreeWire(host) {
+  host.querySelectorAll('#qtM [data-m]').forEach(b => b.onclick = () => {
+    QT.mode = b.dataset.m; QT.open.clear();
+    host.querySelectorAll('#qtM [data-m]').forEach(x => x.setAttribute('aria-pressed', x.dataset.m === QT.mode));
+    qTreeDraw();
+  });
+  qTree();
+}
+// Tovar varag'i: kirim narxi (/api/stock/sku_card) + qoldiq (qidiruv natijasi, ID bo'yicha)
+async function qCard(pid) {
+  const h = openSheetBox('Yuklanmoqda…', `<div class="empty">Yuklanmoqda…</div>`);
+  let c, sr;
+  try { [c, sr] = await Promise.all([api('stock/sku_card', {...stockFilters(), pid}), api('stock/search', {...stockFilters(), q: String(pid), all: true})]); }
+  catch (e) { h.querySelector('.sbody').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (!$('sheetHost').firstChild) return;
+  const x = (sr.items || []).find(i => i.pid === pid);
+  const pc = (a, b) => (a && b ? `${a >= b ? '+' : ''}${nf0.format((a / b - 1) * 100)}%` : '');
+  const kv = (l, v, s) => `<div><span>${l}</span><b>${v}</b><span>${s || ''}</span></div>`;
+  const last = c.last, shortW = n => (n || '').replace(/ омбори$/, '');
+  const prices = `<div class="sec"><h2>💵 Kirim narxi (1 dona)</h2></div><div class="qkv">
+      ${kv("Filial tannarxi (o'rtacha)", c.cost_usd != null ? '$' + nf0.format(c.cost_usd) : '—', c.cost_uzs ? `${nf0.format(c.cost_uzs)} so'm · kurs ${nf0.format(c.rate || 0)}` : 'filiallarda qoldiq yo\'q')}
+      ${kv('Oxirgi kirim', last && last.usd != null ? '$' + nf0.format(last.usd) : '—', last ? `${dm(last.date)} · ${esc(shortW(last.wh))}${last.sup ? ' · ' + esc(last.sup) : ''}` : "kirim ma'lumoti yo'q")}
+      ${kv('A narx (ombor fayli)', c.a_usd != null ? '$' + nf0.format(c.a_usd) : '—', c.a_usd && (c.cost_usd || (last && last.usd)) ? `kirimdan ${pc(c.a_usd, c.cost_usd || last.usd)}` : (c.a_usd ? '' : 'omborlarda qoldiq yo\'q'))}
+      ${kv("Sotuv narxi (30 kun, o'rtacha)", c.price_uzs ? nf0.format(c.price_uzs) : '—', c.price_uzs && c.cost_uzs ? `tannarxdan ${pc(c.price_uzs, c.cost_uzs)}` : (c.price_uzs ? "so'm" : "30 kunda savdo yo'q"))}</div>`;
+  const rec = c.rec.length ? `<div class="sec"><h2>Kirimlar (oxirgi 60 kun)</h2></div><table class="qtb"><tr><th>Sana</th><th>Ombor</th><th>Dona</th><th>$/dona</th></tr>
+      ${c.rec.map(r => `<tr><td>${dm(r[0])}</td><td>${esc(shortW(r[1]))}</td><td>${nf0.format(r[3])}</td><td>${r[4] != null ? nf0.format(r[4]) : '—'}</td></tr>`).join('')}</table>` : '';
+  const stock = x ? `<div class="sec"><h2>📦 Qoldiq</h2></div><div class="qkv">
+      ${kv('Filiallarda', `${nf0.format(x.br)} dona`, `${x.nb} filial${x.oos ? ` · OOS ${x.oos}` : ''}`)}
+      ${kv('Omborlarda', `${nf0.format(x.wh)} dona`, x.whs.filter(w => w.qty).map(w => `${esc(shortW(w.name))} ${nf0.format(w.qty)}`).join(' · ') || "yo'q")}</div>
+      <div class="hint">Savdo ${nf1.format(x.sd || 0)} dona/kun · kunga yetadi ${x.days == null ? '—' : nf0.format(Math.round(x.days))}${x.t + x.o ? ` · 🚚 yo'lda ${nf0.format(x.t)} · 📝 zakazda ${nf0.format(x.o)}` : ''}</div>
+      <span class="qbtn2"><button id="qcB">Filiallar ro'yxati ›</button><button id="qcH">Dinamika ›</button></span>` : '';
+  h.querySelector('#shT').textContent = c.name;
+  h.querySelector('.sbody').innerHTML = `<div class="hint">ID ${pid} · ${esc(c.cat)} · ${esc(c.brand || '')} · qoldiq ${dm(c.snap.b || c.snap.w)}</div>${prices}${rec}${stock}
+    <div class="hint">Filial tannarxi — filial qoldig'i faylidagi tannarx ÷ dona (kirim narxi × kurs). Oxirgi kirim — omborga kirim faylidan. A narx — ombor qoldig'i faylidan. Sotuv narxi — 30 kunlik savdo ÷ dona.</div>`;
+  const b = $('qcB'); if (b) b.onclick = () => openSheetBox(esc(x.name), `<div class="qact">${x.branches.map(br => `<div class="r"><span class="a"><b>${esc(br.name)}</b><span class="h">${esc(br.region || '')} · ${esc(shortW(br.wh))} · ${nf1.format(br.sd || 0)} dona/kun</span></span>
+      <span class="v">${nf0.format(br.qty)} dona<span class="h">${br.oos ? '<span class="qp lo">OOS</span>' : dTxtK(br.days)}</span></span></div>`).join('') || `<div class="empty">Filiallarda yo'q</div>`}</div>`);
+  const hh = $('qcH'); if (hh) hh.onclick = () => { const s2 = openSheetBox(esc(x.name), `<section class="dyn mxdaily" id="qHistS"></section>`); stockHist(s2.querySelector('#qHistS'), {product_ids: [x.pid]}, 'p' + x.pid); };
 }
 // ---------------------------------------------------------------- qoldiq dinamikasi
 async function stockHist(box, extra, key, compact) {
