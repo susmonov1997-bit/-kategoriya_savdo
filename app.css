@@ -1026,3 +1026,8 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .nxdet{margin-top:6px;font-size:12px;color:var(--ink);display:flex;flex-direction:column;gap:4px;background:var(--card-2);border-radius:8px;padding:7px 8px;cursor:default}
 .nxcat .tmbulk{margin:8px 0 0 auto}
 .tmkp.k3{grid-template-columns:repeat(3,minmax(0,1fr))}.tmkp.k3 .c{padding:9px}.tmkp.k3 .c b{font-size:16px}
+.repmore{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.repmore>summary{cursor:pointer;color:var(--accent);font-weight:600;list-style:none;padding:2px 0}
+.repmore>summary::-webkit-details-marker{display:none}
+.repmore>summary::before{content:"▸ "}.repmore[open]>summary::before{content:"▾ "}
+.repmore[open]>summary{margin-bottom:4px}

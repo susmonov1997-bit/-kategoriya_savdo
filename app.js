@@ -1627,7 +1627,18 @@ function stepsHtml(cur, failed) {
   return `<div class="steps">${STEP_NAMES.map(([k, t], i) =>
     `<span class="step ${failed && i === ci ? 'err' : i < ci || cur === 'done' ? 'ok' : i === ci ? 'on' : ''}">${i + 1}. ${t}</span>`).join('')}</div>`;
 }
-const reportHtml = t => `<div class="report">${String(t || '').replace(/\n/g, '<br>')}</div>`;
+// hisobot: asosiy qism (birinchi bo'sh qatorgacha) ko'rinadi, qolgani yig'ilgan — botdagi xabar bilan bir xil
+function repFold(t) {
+  // sarlavha (1-qator) + sana va qiymat qatorlari ko'rinadi, qolgani «Batafsil» ichida (botdagi xabar bilan bir xil qoida)
+  const s = String(t || '').replace(/^\n+|\n+$/g, ''), br = x => x.join('<br>');
+  const L = s.split('\n'), keep = /^(sana|sanalar|davr)(?![a-z'ʻ])|qiymati|tannarxda|^jami:|^📦/i, head = [L[0]], rest = [];
+  for (const ln of L.slice(1)) (keep.test(ln.replace(/<[^>]+>/g, '').trim()) ? head : rest).push(ln);
+  while (rest.length && !rest[0].trim()) rest.shift();
+  while (rest.length && !rest[rest.length - 1].trim()) rest.pop();
+  if (rest.filter(x => x.trim()).length < 2) return br(L);
+  return `${br(head)}<details class="repmore"><summary>Batafsil</summary>${br(rest)}</details>`;
+}
+const reportHtml = t => `<div class="report">${repFold(t)}</div>`;
 function renderUp(state, extra) {
   const host = $('upState');
   if (!state) { host.innerHTML = ''; return; }
@@ -2114,9 +2125,9 @@ async function loadHistory() {
       <span class="st ${u.status}">${stName[u.status] || u.status}</span>
       <span class="hm num">#${u.id} · ${fmt(u.started_at)} · ${esc(u.file_name || '')}${u.rows_loaded != null ? ` · ${nf0.format(u.rows_loaded)} qator` : ''}</span>
       ${u.missing ? `<span class="xlbtn" role="button" tabindex="0" data-u="${u.id}">📎 Spravochnikda yo'q: ${u.missing} ta — Excel'ni botga yuborish</span>` : ''}
-      ${u.text || u.error ? `<span class="report" hidden>${u.text ? String(u.text).replace(/\n/g, '<br>') : esc(u.error)}</span>` : ''}
+      ${u.text || u.error ? `<span class="report" hidden>${u.text ? repFold(u.text) : esc(u.error)}</span>` : ''}
     </button>`).join('') : `<div class="empty">Hali yuklash bo'lmagan.</div>`;
-  host.querySelectorAll('.hrow').forEach(b => b.onclick = () => { const r = b.querySelector('.report'); if (r) r.hidden = !r.hidden; });
+  host.querySelectorAll('.hrow').forEach(b => b.onclick = e => { if (e.target.closest('details')) return; const r = b.querySelector('.report'); if (r) r.hidden = !r.hidden; });
   host.querySelectorAll('.xlbtn').forEach(x => x.onclick = e => { e.stopPropagation(); sendMissing(x, `uploads/${x.dataset.u}/missing`); });
 }
 async function refreshMeta() {

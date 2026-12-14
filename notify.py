@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 
 import asyncpg
 from aiogram import Bot
@@ -58,16 +59,34 @@ def split_text(text: str, limit: int = TG_LIMIT) -> list[str]:
 _QO, _QC = "<blockquote expandable>", "</blockquote>"
 
 
+# ochiq turadigan qatorlar: sarlavha (1-qator) + sana va qiymat qatorlari; qolgani — yig'ilgan
+_KEEP_RE = re.compile(r"^(sana|sanalar|davr)\b|qiymati|tannarxda|^jami:|^📦", re.I)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _split_keep(t: str) -> tuple[list[str], list[str]]:
+    lines = t.split("\n")
+    head, rest = [lines[0]], []
+    for ln in lines[1:]:
+        (head if _KEEP_RE.search(_TAG_RE.sub("", ln).strip()) else rest).append(ln)
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    while rest and not rest[-1].strip():
+        rest.pop()
+    return head, rest
+
+
 def fold_parts(text: str, limit: int = TG_LIMIT, prefix: str = "") -> list[str]:
-    """Bot xabari: asosiy qism (birinchi bo'sh qatorgacha) ko'rinadi, qolgani yig'ilgan holda — Telegram'ning
-    «expandable blockquote»i (bosilsa ochiladi). Qisqa xabar (davomi 3 qatordan kam) — o'zgarishsiz.
+    """Bot xabari: sarlavha, sana va qiymat qatorlari ko'rinadi, qolgani yig'ilgan holda — Telegram'ning
+    «expandable blockquote»i (bosilsa ochiladi). Yig'iladigan qism 2 qatordan kam bo'lsa — o'zgarishsiz.
     Uzun bo'lsa bo'laklarga bo'linadi, har bo'lak o'z yig'ilgan blokida (teglar yopiq qoladi)."""
     t = (text or "").strip("\n")
-    i = t.find("\n\n")
-    rest = t[i:].strip("\n") if i >= 0 else ""
-    if i < 0 or rest.count("\n") < 2 or "<blockquote" in t:
+    if "<blockquote" in t:
         return split_text(prefix + t, limit)
-    head = prefix + t[:i]
+    head_l, rest_l = _split_keep(t)
+    if sum(1 for x in rest_l if x.strip()) < 2:
+        return split_text(prefix + t, limit)
+    head, rest = prefix + "\n".join(head_l), "\n".join(rest_l)
     room = limit - len(head) - len(_QO) - len(_QC) - 2
     if room < 800:                               # sarlavhaning o'zi juda uzun — oddiy bo'lish
         return split_text(prefix + t, limit)
