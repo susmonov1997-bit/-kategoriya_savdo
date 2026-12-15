@@ -823,6 +823,8 @@ from api_ship import router as ship_router  # noqa: E402
 app.include_router(ship_router)
 from api_flow import router as flow_router  # noqa: E402
 app.include_router(flow_router)
+from api_assort import router as assort_router  # noqa: E402
+app.include_router(assort_router)
 
 
 @app.get("/", include_in_schema=False)

@@ -1235,6 +1235,8 @@ async function loadTab(t) {
     loadMatrixTab();
   } else if (t === 'Taminot') {
     loadSupplyTab();
+  } else if (t === 'Tovarlar' && TV.v !== 'main') {
+    STALE.Tovarlar = true; tvSync(); tvLoad();          // asosiy bo'lim qaytilganda yangilanadi
   } else if (t === 'Tovarlar') {
     const secs = ['ablocks', 'top'].map($); secs.forEach(s => s.classList.add('loading'));
     if (!$('ablocks').firstChild) $('ablocks').innerHTML = `<div class="empty">Yuklanmoqda…</div>`;
@@ -1246,6 +1248,117 @@ async function loadTab(t) {
     } catch (e) { if (seq === reqSeq.main) { STALE[t] = true; showError(e); } }
     finally { secs.forEach(s => s.classList.remove('loading')); }
   }
+}
+
+// ============================================================ Tovarlar → Assortiment / Narx ta'siri (api_assort.py)
+const TV = {v: 'main', per: false, as: null, asKey: null, pr: null, prKey: null, cell: null, f: 'all', pf: 'all', lim: 40, open: null, seq: 0};
+function tvSync() {
+  document.querySelectorAll('#tvSeg [data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === TV.v));
+  $('tvMain').hidden = TV.v !== 'main'; $('tvAs').hidden = TV.v === 'main';
+}
+document.querySelectorAll('#tvSeg [data-v]').forEach(b => b.onclick = () => {
+  if (TV.v === b.dataset.v) return; TV.v = b.dataset.v; TV.cell = null; TV.open = null; tvSync();
+  if (TV.v === 'main') { if (STALE.Tovarlar || !$('ablocks').firstChild) { STALE.Tovarlar = true; loadTab('Tovarlar'); } }
+  else tvLoad();
+});
+const tvPerBtn = () => `<span class="gsw" id="tvPer"><button data-p="0" aria-pressed="${!TV.per}">90 kun</button><button data-p="1" aria-pressed="${TV.per}">tanlangan davr</button></span>`;
+function tvPerWire(host) {
+  host.querySelectorAll('#tvPer [data-p]').forEach(b => b.onclick = () => { const p = b.dataset.p === '1'; if (TV.per === p) return; TV.per = p; tvLoad(); });
+}
+async function tvLoad() {
+  const host = $('tvAs'), k = TV.v, F = {...filters(), period: TV.per}, key = JSON.stringify(F), seq = ++TV.seq;
+  if (TV[k] && TV[k + 'Key'] === key) return k === 'as' ? tvAssort(host) : tvPrice(host);
+  host.innerHTML = `<div class="flhd">${tvPerBtn()}</div><div class="empty">Hisoblanmoqda…</div>`; tvPerWire(host);
+  try { const d = await api(k === 'as' ? 'assort' : 'price_impact', F); if (seq !== TV.seq) return; TV[k] = d; TV[k + 'Key'] = key; }
+  catch (e) { if (seq === TV.seq) host.innerHTML = `<div class="flhd">${tvPerBtn()}</div><div class="errbox">${esc(e.message)}</div>`; tvPerWire(host); return; }
+  if (TV.v === k) (k === 'as' ? tvAssort : tvPrice)(host);
+}
+const tvMoney = v => smoney(v);
+function tvAssort(host) {
+  const d = TV.as, R = d.rows;
+  // [id, nom, brend, kat, savdo, marja, dona, ABC, GMROI, qoldiq so'm, qoldiq dona, kunga, sotilmagan kun, matritsa n, 60 kun sotmagan]
+  const sold = R.filter(r => r[4] > 0), A = R.filter(r => r[7][0] === 'A');
+  const dead = R.filter(r => r[12] != null), deadV = dead.reduce((a, r) => a + r[9], 0);
+  const lowG = R.filter(r => r[8] != null && r[8] < 1 && r[9] > 0);
+  const mxz = R.filter(r => r[13] >= 5 && r[14] / r[13] >= 0.5);
+  const M = {}; R.forEach(r => { M[r[7]] = (M[r[7]] || 0) + 1; });
+  const tag = {AA: 'yulduzlar', AC: "narxni ko'r", CA: 'marjali', CC: 'chiqarish?'};
+  const bg = {AA: '#DCFCE7', AB: '#ECFDF3', BA: '#ECFDF3', AC: '#FEF3C7', CC: '#FDECEA', BC: '#FEF9E7', CB: '#FEF9E7'};
+  const abc = `<div class="card"><div class="sh"><span class="label">ABC: savdo × marja</span><span class="hint">SKU soni · bossangiz — ro'yxat</span></div>
+    <div class="tvabc"><div></div><div class="hd">Marja A</div><div class="hd">Marja B</div><div class="hd">Marja C</div>
+    ${['A', 'B', 'C'].map(s => `<div class="hd">Savdo ${s}</div>` + ['A', 'B', 'C'].map(m => { const k = s + m;
+      return `<button class="c${TV.cell === k ? ' on' : ''}" data-cell="${k}" style="background:${bg[k] || 'var(--card-2)'}">${nf0.format(M[k] || 0)}${tag[k] ? `<small>${tag[k]}</small>` : ''}</button>`; }).join('')).join('')}</div></div>`;
+  const F = {all: R, dead, low: lowG, mx: mxz}[TV.f] || R;
+  const L = TV.cell ? F.filter(r => r[7] === TV.cell) : F;
+  const chips = [['all', `Hammasi ${R.length}`], ['dead', `💀 O'lik ${dead.length}`], ['low', `⚠ Past GMROI ${lowG.length}`], ['mx', `🧩 Matritsada, sotilmayapti ${mxz.length}`]];
+  const tg = c => `<span class="tvt t${c}">${c}</span>`;
+  const item = r => { const mp = r[4] ? r[5] / r[4] * 100 : null, gm = r[8];
+    let note = '';
+    if (r[12] != null) note = `💀 ${r[12] < 0 ? 'hech qachon sotilmagan' : `${r[12]} kundan beri sotilmagan`} · qoldiq ${tvMoney(r[9])}`;
+    else if (r[13] >= 5 && r[14] / r[13] >= 0.5) note = `🧩 ${r[13]} filial matritsasida, ${r[14]} tasida 60 kun sotilmagan — matritsadan chiqarish taklifi`;
+    else if (r[7] === 'AC' || (r[7][0] === 'A' && mp != null && mp < 5)) note = "⚠ Ko'p sotiladi, marja past — narx yoki bonusni ko'rib chiqing";
+    else if (gm != null && gm < 1 && r[9] > 0) note = "⚠ GMROI 1 dan past — qoldiq pulini oqlamayapti";
+    return `<button class="tvit" data-tvp="${r[0]}"><span class="t"><b>${esc(r[1])}${tg(r[7])}${r[13] ? `<span class="tvt tX">matritsada ${r[13]}</span>` : ''}</b><b class="num">${r[4] ? tvMoney(r[4]) : '0'}</b></span>
+      <span class="m4"><span>marja<b class="${mp != null && mp < 5 ? 'bad' : ''}">${mp == null ? '—' : nf1.format(mp) + '%'}</b></span><span>GMROI<b class="${gm != null && gm < 1 ? 'bad' : ''}">${gm == null ? '—' : nf1.format(gm)}</b></span>
+      <span>qoldiq<b>${r[9] ? tvMoney(r[9]) : '—'}</b></span><span>${r[12] != null ? 'sotuvsiz' : 'kunga'}<b class="${r[12] != null ? 'bad' : ''}">${r[12] != null ? (r[12] < 0 ? '∞' : r[12] + ' kun') : r[11] == null ? '—' : nf0.format(Math.round(r[11]))}</b></span></span>
+      ${note ? `<span class="tvn">${note}</span>` : ''}</button>`; };
+  host.innerHTML = `<div class="flhd">${tvPerBtn()}<span class="hint">${dm(d.from)}–${dm(d.to)} · ${d.days} kun</span></div>
+    <div class="tvk3"><div><span>SKU (qoldiq yoki savdo)</span><b>${nf0.format(R.length)}</b><span>sotilgan ${nf0.format(sold.length)}</span></div>
+      <div><span>A guruh</span><b>${nf0.format(A.length)} SKU</b><span>savdoning 80%</span></div>
+      <div><span class="bad">O'lik qoldiq</span><b class="bad">${nf0.format(dead.length)} SKU</b><span>${tvMoney(deadV)} · ${TV_DEAD} kun sotuvsiz</span></div></div>
+    ${abc}
+    <div class="tvch">${chips.map(([k, l]) => `<button data-tf="${k}" aria-pressed="${TV.f === k}">${l}</button>`).join('')}${TV.cell ? `<button class="x" id="tvCx">✕ ${TV.cell}</button>` : ''}</div>
+    ${L.length ? `<div class="ablock">${L.slice(0, TV.lim).map(item).join('')}${L.length > TV.lim ? `<button class="more" id="tvMore">yana ${L.length - TV.lim} ta</button>` : ''}</div>` : `<div class="card"><div class="empty">Bu guruhda SKU yo'q</div></div>`}
+    <button class="btn mxzx" id="tvX">⬇ Excel — botga yuborish (${R.length} SKU)</button>
+    <div class="hint">ABC — davr savdosi va marjasining 80% / 95% chegarasi. GMROI — yillik marja ÷ o'rtacha qoldiq (tannarxda): 1 dan past — qoldiq pulini oqlamayapti. O'lik — qoldig'i bor, ${TV_DEAD} kun sotilmagan. Matritsada sotilmayapti — kamida 5 filial matritsasida, yarmidan ko'pida ${TV_DEAD} kun savdo yo'q. Qoldiq — filial tannarxi + ombor (A narx × kurs).</div>`;
+  tvPerWire(host);
+  host.querySelectorAll('[data-cell]').forEach(b => b.onclick = () => { TV.cell = TV.cell === b.dataset.cell ? null : b.dataset.cell; TV.lim = 40; tvAssort(host); });
+  host.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { TV.f = b.dataset.tf; TV.lim = 40; tvAssort(host); });
+  const cx = $('tvCx'); if (cx) cx.onclick = () => { TV.cell = null; tvAssort(host); };
+  const mo = $('tvMore'); if (mo) mo.onclick = () => { TV.lim += 60; tvAssort(host); };
+  host.querySelectorAll('[data-tvp]').forEach(b => b.onclick = () => qCard(+b.dataset.tvp));
+  const x = $('tvX');
+  if (x) x.onclick = async () => { const t0 = x.textContent; x.disabled = true; x.textContent = '⏳ Tayyorlanmoqda…';
+    try { await api('assort/export', {...filters(), period: TV.per}); x.textContent = '✅ Botga yuborildi'; } catch (e) { x.textContent = '❌ ' + e.message; }
+    setTimeout(() => { x.disabled = false; x.textContent = t0; }, 4000); };
+}
+const TV_DEAD = 60;
+function tvPrice(host) {
+  const d = TV.pr, I = d.items;
+  const sgn = (v, f) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${f(Math.abs(v))}`;
+  const dSum = I.reduce((a, i) => a + (i.aa - i.ab) * i.na, 0), mSum = I.reduce((a, i) => a + (i.ma - i.mb) * i.na, 0);
+  const up = I.filter(i => i.ch > 0).length, dn = I.length - up;
+  const L = I.filter(i => TV.pf === 'all' || (TV.pf === 'dn' ? i.ch < 0 : TV.pf === 'up' ? i.ch > 0 : i.verdict === 'bad'));
+  const V = {good: ['g2', '✅ foydali'], bad: ['r', '❌ zararli'], shaky: ['y', '⚠ ishonchsiz'], flat: ['', "≈ o'zgarmadi"]};
+  const pc = (a, b) => (b > 0 ? (a / b - 1) * 100 : null);
+  const cls = v => (v == null ? '' : v > 0 ? 'gd' : v < 0 ? 'bd' : '');
+  const box = (l, b, a, f, dv, dvTxt) => `<span>${l}<b>${f(b)} → ${f(a)}</b><em class="${cls(dv)}">${dvTxt}</em></span>`;
+  const mpB = i => (i.ab ? i.mb / i.ab * 100 : 0), mpA = i => (i.aa ? i.ma / i.aa * 100 : 0);
+  const mln = v => nf1.format(v / 1e6);
+  const item = i => { const q = pc(i.qa, i.qb), a = pc(i.aa, i.ab), m = pc(i.ma, i.mb), pp = mpA(i) - mpB(i), op = TV.open === i.pid;
+    const why = i.verdict === 'shaky' ? `⚠ keyingi davrda qoldig'i bor filiallar ${i.cov_b} → ${i.cov_a} — natijaga OOS ta'sir qilgan bo'lishi mumkin`
+      : i.verdict === 'bad' && i.ch < 0 ? "arzonlashtirish savdoni yetarli oshirmadi — narxni qaytarishni ko'rib chiqing"
+      : i.verdict === 'bad' ? 'qimmatlashtirish savdoni tushirdi — marja summasi kamaydi' : '';
+    return `<button class="tvit" data-prp="${i.pid}"><span class="t"><b>${esc(i.name)}</b><span class="qp2 ${V[i.verdict][0]}">${V[i.verdict][1]}</span></span>
+      <span class="tvn0">${dm(i.date)} · narx <b>${nf0.format(i.pb)} → ${nf0.format(i.pa)}</b> <em class="${i.ch < 0 ? 'bd' : 'gd'}">${sgn(i.ch * 100, x => nf1.format(x))}%</em></span>
+      <span class="m4 pr">${box('dona/kun', i.qb, i.qa, x => nf1.format(x), q, q == null ? '' : sgn(q, x => nf0.format(x)) + '%')}${box('savdo/kun', i.ab, i.aa, mln, a, a == null ? '' : sgn(a, x => nf0.format(x)) + '%')}
+        ${box('marja %', mpB(i), mpA(i), x => nf1.format(x), pp, sgn(pp, x => nf1.format(x)) + ' pp')}${box('marja/kun', i.mb, i.ma, mln, m, m == null ? '' : sgn(m, x => nf0.format(x)) + '%')}</span>
+      <span class="tvn">${i.el != null ? `elastiklik ${nf1.format(i.el)} · ` : ''}oldin ${i.nb} kun · keyin ${i.na} kun${why ? '<br>' + why : ''}</span>
+      ${op ? `<span class="tvchart" data-prc="${i.pid}"></span>` : ''}</button>`; };
+  host.innerHTML = `<div class="flhd">${tvPerBtn()}<span class="hint">${dm(d.from)}–${dm(d.to)}</span></div>
+    <div class="tvk3"><div><span>Narxi o'zgardi</span><b>${nf0.format(I.length)} SKU</b><span>▲ ${up} · ▼ ${dn}</span></div>
+      <div><span>Savdoga ta'sir</span><b class="${dSum >= 0 ? 'good' : 'bad'}">${sgn(dSum, smoney)}</b><span>keyingi kunlar jami</span></div>
+      <div><span>Marjaga ta'sir</span><b class="${mSum >= 0 ? 'good' : 'bad'}">${sgn(mSum, smoney)}</b><span>keyingi kunlar jami</span></div></div>
+    <div class="tvch">${[['all', 'Hammasi'], ['dn', '▼ Arzonlashgan'], ['up', '▲ Qimmatlashgan'], ['bad', '❌ Zararli']].map(([k, l]) => `<button data-pf="${k}" aria-pressed="${TV.pf === k}">${l}</button>`).join('')}</div>
+    ${L.length ? `<div class="ablock">${L.map(item).join('')}</div>` : `<div class="card"><div class="empty">${I.length ? "Bu guruhda SKU yo'q" : "Bu davrda narxi barqaror o'zgargan SKU topilmadi"}</div></div>`}
+    <div class="hint">Narx — kunlik o'rtacha sotuv narxi (savdo ÷ dona, bonussiz); kamida 3% va 5 savdo kunidan ortiq barqaror o'zgarish. Oldin / keyin — o'zgarishgacha 14 kun va keyingi kunlar (ko'pi 14), kunlik o'rtacha (savdosiz kunlar ham hisobda); savdo/kun va marja/kun — mln so'm. Ta'sir — (keyin − oldin) × keyingi kunlar soni. SKU'ni bossangiz — kunlik narx va savdo grafigi.</div>`;
+  tvPerWire(host);
+  host.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { TV.pf = b.dataset.pf; tvPrice(host); });
+  host.querySelectorAll('[data-prp]').forEach(b => b.onclick = e => { if (e.target.closest('.tvchart')) return; const k = +b.dataset.prp; TV.open = TV.open === k ? null : k; tvPrice(host); });
+  const ch = host.querySelector('[data-prc]');
+  if (ch) { const i = I.find(x => x.pid === +ch.dataset.prc), S = i.series;
+    mxChart(ch, {dates: S.map(x => x[0]), line: S.map(x => x[1]), bars: S.map(x => x[2]), h: 150, label: 'Narx va savdo',
+      fmtAx: t => nf1.format(t / 1e6) + 'm', tip: k => `${dm(S[k][0])} · narx ${nf0.format(S[k][1])} · ${nf1.format(S[k][2])} dona`}); }
 }
 
 // ---------------------------------------------------------------- boshqaruv
