@@ -103,6 +103,8 @@ class ShipReport:
     rows_total: int = 0
     rows_loaded: int = 0
     dates: list = field(default_factory=list)
+    acc: str | None = None          # hisob oyi (YYYY-MM-01)
+    prev_docs: int = 0              # oldingi oy sanali hujjatlar (shu oyga yozildi)
     docs: int = 0
     done_usd: float = 0.0
     done_qty: float = 0.0
@@ -208,8 +210,17 @@ async def load_ship(pool, data: bytes, file_name: str | None, tg_user_id: int | 
                     "SELECT alias_key, product_id FROM product_aliases WHERE alias_key LIKE 'am:%'")}
                 df["pid"] = df["mat"].map(alias.get)
                 dates = sorted(set(df["d"]))
+                # hisob oyi — fayldagi eng so'nggi hujjat oyi (031_ship_month.sql): fayldagi hamma qator shu oyga
+                acc = dates[-1].replace(day=1)
+                # shu oy sanalari to'liq almashtiriladi; oldingi oylar sanalari — faqat fayldagi hujjatlar bo'yicha
+                # (dekabr faylidagi bitta noyabr hujjati noyabr faylidagi boshqa hujjatlarni o'chirib yubormasin)
+                own = [d for d in dates if d >= acc]
+                rep.acc = acc.isoformat()
+                old_docs = sorted({int(x) for x, d in zip(df["doc"], df["d"]) if d < acc})
+                rep.prev_docs = len(old_docs)
                 rep.replaced = int((await con.execute(
-                    "DELETE FROM sup_ship WHERE supplier = $1 AND doc_date = ANY($2::date[])", SUPPLIER, dates)).split()[-1])
+                    "DELETE FROM sup_ship WHERE supplier = $1 AND (doc_date = ANY($2::date[]) OR doc_no = ANY($3::bigint[]))",
+                    SUPPLIER, own, old_docs)).split()[-1])
                 nn = lambda v: None if v is None or (isinstance(v, float) and v != v) else v  # noqa: E731
                 recs: dict = {}
                 for r in df.itertuples():
@@ -220,13 +231,13 @@ async def load_ship(pool, data: bytes, file_name: str | None, tg_user_id: int | 
                         continue
                     recs[k] = [k[0], k[1], r.d, SUPPLIER, r.mat, nn(r.name), float(r.qty), nn(r.val),
                                int(r.pid) if nn(r.pid) is not None else None, r.status, nn(r.po), nn(r.dkey) or None,
-                               int(r.wid) if nn(r.wid) is not None else None, bool(r.direct), nn(r.base), nn(r.th), upload_id]
+                               int(r.wid) if nn(r.wid) is not None else None, bool(r.direct), nn(r.base), nn(r.th), upload_id, acc]
                 await con.execute("DELETE FROM sup_ship WHERE (doc_no, pos) IN (SELECT * FROM unnest($1::bigint[], $2::int[]))",
                                   [k[0] for k in recs], [k[1] for k in recs])
                 await con.copy_records_to_table(
                     "sup_ship", columns=["doc_no", "pos", "doc_date", "supplier", "material", "mat_name", "qty",
                                          "value_usd", "product_id", "status", "dest", "dest_key", "warehouse_id",
-                                         "direct", "base", "trade_house", "upload_id"],
+                                         "direct", "base", "trade_house", "upload_id", "acc_month"],
                     records=[tuple(v) for v in recs.values()])
                 rep.signals = await make_ship_signals(con, dates, upload_id)
             rep.dates = [d.isoformat() for d in dates]
@@ -372,10 +383,16 @@ def _f(v: float) -> str:
     return f"{v:,.0f}".replace(",", " ")
 
 
+_MON = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr",
+        "dekabr"]
+
+
 def format_report(r: ShipReport) -> str:
     d1, d2 = r.dates[0], r.dates[-1]
     lines = [f"✅ <b>Artel jo'natmalari yuklandi</b> (#{r.upload_id}) · {d1[8:10]}.{d1[5:7]}–{d2[8:10]}.{d2[5:7]}",
              f"📦 {_f(r.rows_loaded)} qator · {r.docs} hujjat · {_usd(r.done_usd + r.work_usd)}",
+             *([f"🗓 Hisob oyi: <b>{_MON[int(r.acc[5:7]) - 1]} {r.acc[:4]}</b>"
+                + (f" — oldingi oy sanali {r.prev_docs} hujjat ham shu oyga yozildi" if r.prev_docs else "")] if r.acc else []),
              f"• Jo'natilgan (Исполнено): <b>{_usd(r.done_usd)}</b> · {_f(r.done_qty)} dona",
              f"• Zakazda (в работе): <b>{_usd(r.work_usd)}</b> · {_f(r.work_qty)} dona"]
     if r.direct_usd:

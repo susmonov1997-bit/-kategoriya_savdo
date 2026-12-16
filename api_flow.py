@@ -66,10 +66,15 @@ async def _flow(con, f: Filters, user: User, detail: bool = False) -> dict:
     P0 = q.p(d0)
     rows = await con.fetch(f"""WITH {w_}
 SELECT s.doc_no, s.doc_date, s.warehouse_id, s.direct, s.dest_key, s.base, s.product_id, s.supplier, s.status,
-       p.category_id, sum(s.qty)::float8 qty, coalesce(sum(s.value_usd), 0)::float8 usd
+       p.category_id, COALESCE(s.acc_month, date_trunc('month', s.doc_date)::date) acc,
+       sum(s.qty)::float8 qty, coalesce(sum(s.value_usd), 0)::float8 usd
 FROM sup_ship s JOIN pd p USING (product_id)
-WHERE s.doc_date >= {P0}::date {cond}
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
+WHERE (s.doc_date >= {P0}::date OR s.acc_month >= {P0}::date) {cond}
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11""", *q.params)
+    # davr — hisob oyi bo'yicha (031_ship_month.sql: fayl oyi), hujjat sanasi emas
+    MA, MB = A.replace(day=1), B.replace(day=1)
+    inp = lambda r: MA <= r["acc"] <= MB      # noqa: E731
+    before = lambda r: r["acc"] < MA          # noqa: E731
     wmx, mc = await mx_ctx(con)
     cat = {r["product_id"]: r["category_id"] for r in rows}
     G: dict = defaultdict(lambda: [0.0, 0.0])          # (pid, wid, bosqich, m, kechikkan) → [dona, $]
@@ -90,14 +95,14 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
             pu = s["usd"] / s["qty"] if s["qty"] else 0
             m = mflag(s["warehouse_id"], s["product_id"], cat.get(s["product_id"]), wmx, mc)
             late = need > 1e-9 and (today - s["doc_date"]).days > (lead.get(s["warehouse_id"]) or DEFAULT_LEAD) + LATE_EXTRA
-            if A <= s["doc_date"] <= B:
+            if inp(s):
                 docs.add(s["doc_no"])
                 if got > 1e-9:
                     add((s["product_id"], s["warehouse_id"], "k", m, 0), got, got * pu, (s["doc_no"], s["doc_date"], s["dest_key"]))
                 if need > 1e-9:
                     add((s["product_id"], s["warehouse_id"], "y", m, 1 if late else 0), need, need * pu,
                         (s["doc_no"], s["doc_date"], s["dest_key"]))
-            elif s["doc_date"] < A and need > 1e-9 and (today - s["doc_date"]).days <= WINDOW:
+            elif before(s) and need > 1e-9 and (today - s["doc_date"]).days <= WINDOW:
                 prev["y"][0] += need
                 prev["y"][1] += need * pu
                 if late:
@@ -106,21 +111,23 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
     for r in rows:
         if r["status"] == "work":
             m = mflag(r["warehouse_id"], r["product_id"], r["category_id"], wmx, mc)
-            if A <= r["doc_date"] <= B:
+            if inp(r):
                 docs.add(r["doc_no"])
                 add((r["product_id"], r["warehouse_id"], "c", m, 0), r["qty"], r["usd"], (r["doc_no"], r["doc_date"], r["dest_key"]))
-            elif r["doc_date"] < A and (today - r["doc_date"]).days <= WINDOW:
+            elif before(r) and (today - r["doc_date"]).days <= WINDOW:
                 prev["c"][0] += r["qty"]
                 prev["c"][1] += r["usd"]
-        elif r["warehouse_id"] is None and A <= r["doc_date"] <= B:     # filialning o'ziga / manzil noma'lum
+        elif r["warehouse_id"] is None and inp(r):     # filialning o'ziga / manzil noma'lum
             docs.add(r["doc_no"])
             add((r["product_id"], None, "f", 2, 0), r["qty"], r["usd"], (r["doc_no"], r["doc_date"], r["dest_key"]))
     unb = await con.fetchrow("""SELECT count(DISTINCT material) n, coalesce(sum(value_usd), 0)::float8 usd FROM sup_ship
-                                WHERE product_id IS NULL AND doc_date BETWEEN $1 AND $2""", A, B)
+                                WHERE product_id IS NULL
+                                  AND COALESCE(acc_month, date_trunc('month', doc_date)::date) BETWEEN $1 AND $2""",
+                                MA, MB)
     out = {"has": bool(await con.fetchval("SELECT 1 FROM sup_ship LIMIT 1")),
            "last": await con.fetchval("SELECT max(doc_date) FROM sup_ship"),
            "kirim_last": await con.fetchval("SELECT max(rec_date) FROM wh_receipts"),
-           "from": A, "to": B, "today": today, "docs": len(docs),
+           "from": A, "to": B, "acc": [MA, MB], "today": today, "docs": len(docs),
            "sup": await _sup_label(con, sorted({r["supplier"] for r in rows})),
            "rows": [[k[0], k[1], k[2], round(v[0], 3), round(v[1], 2), k[3], k[4]] + ([k[5], k[6], k[7]] if detail else [])
                     for k, v in G.items()],

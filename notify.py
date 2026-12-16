@@ -60,7 +60,7 @@ _QO, _QC = "<blockquote expandable>", "</blockquote>"
 
 
 # ochiq turadigan qatorlar: sarlavha (1-qator) + sana va qiymat qatorlari; qolgani — yig'ilgan
-_KEEP_RE = re.compile(r"^(sana|sanalar|davr)\b|qiymati|tannarxda|^jami:|^📦", re.I)
+_KEEP_RE = re.compile(r"^(sana|sanalar|davr)\b|qiymati|tannarxda|^jami:|^📦|hisob oyi", re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
 
 

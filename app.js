@@ -1744,7 +1744,7 @@ function stepsHtml(cur, failed) {
 function repFold(t) {
   // sarlavha (1-qator) + sana va qiymat qatorlari ko'rinadi, qolgani «Batafsil» ichida (botdagi xabar bilan bir xil qoida)
   const s = String(t || '').replace(/^\n+|\n+$/g, ''), br = x => x.join('<br>');
-  const L = s.split('\n'), keep = /^(sana|sanalar|davr)(?![a-z'ʻ])|qiymati|tannarxda|^jami:|^📦/i, head = [L[0]], rest = [];
+  const L = s.split('\n'), keep = /^(sana|sanalar|davr)(?![a-z'ʻ])|qiymati|tannarxda|^jami:|^📦|hisob oyi/i, head = [L[0]], rest = [];
   for (const ln of L.slice(1)) (keep.test(ln.replace(/<[^>]+>/g, '').trim()) ? head : rest).push(ln);
   while (rest.length && !rest[0].trim()) rest.shift();
   while (rest.length && !rest[rest.length - 1].trim()) rest.pop();
@@ -2715,14 +2715,14 @@ async function tmOqim(host) {
     return `<button class="fltr" data-fo="${esc(k)}"><span class="a"><b>${op ? '▾' : '▸'} ${esc(g.k)}</b>${nmp(g)}${mini(g)}</span>${cols(g)}</button>`
       + (op ? `<div class="tmsub">${ss.slice(0, lim).map(s => sku(s, k)).join('')}${ss.length > lim ? `<button class="more" data-fo="${esc(k + '|all')}">yana ${ss.length - lim} ta SKU</button>` : ''}</div>` : ''); }).join('');
   host.innerHTML = `${tmSeg()}
-    <div class="hint">${esc(d.sup || "Ta'minotchi")} jo'natma fayli ${dm(d.last)} gacha${d.kirim_last ? `, kirim ${dm(d.kirim_last)} gacha` : ''} · davr — tepadagi sana (zakaz hujjati sanasi)</div>
+    <div class="hint">${esc(d.sup || "Ta'minotchi")} jo'natma fayli ${dm(d.last)} gacha${d.kirim_last ? `, kirim ${dm(d.kirim_last)} gacha` : ''} · davr — hisob oyi: botga yuklangan Artel fayli oyi (noyabrda ochilgan, lekin dekabr faylida kelgan zakaz — dekabrda)</div>
     ${card}${shUnb(d)}
     <div class="flhd"><span class="gsw" id="flG">${[['cat', 'Kategoriya'], ['wh', 'Ombor'], ['brand', 'Brend']].map(([k, l]) => `<button data-g="${k}" aria-pressed="${FL.g === k}">${l}</button>`).join('')}</span>
       <span class="gsw" id="flU">${[['usd', '$'], ['qty', 'dona']].map(([k, l]) => `<button data-u="${k}" aria-pressed="${FL.u === k}">${l}</button>`).join('')}</span></div>
     ${G.size ? `<div class="ablock fltb"><div class="fltr h"><span class="a">${{cat: 'Kategoriya', wh: 'Ombor', brand: 'Brend'}[FL.g]}</span><span>Zakaz</span><span>Kirim</span><span>Yo'lda</span><span>Chiqmadi</span></div>${rows}</div>`
       : `<div class="card"><div class="empty">Bu davrda zakaz yo'q</div></div>`}
     ${G.size ? `<button class="btn mxzx" id="flX">⬇ Excel — botga yuborish (kirim · yo'lda · zakazda)</button>` : ''}
-    <div class="hint">Zakaz = kirim + yo'lda + chiqmadi (shu davr hujjatlari; filialga to'g'ri jo'natilgani «Kirim» ustunida). 🚫 — shundan nematritsa (shu ombor filiallarining birortasi matritsasida yo'q). Qatorni bossangiz → SKU → ombor. Jo'natma fayli hozircha faqat Artel'da — boshqa ta'minotchilar «Kirim» bo'limida.</div>`;
+    <div class="hint">Zakaz = kirim + yo'lda + chiqmadi (shu hisob oyi hujjatlari; filialga to'g'ri jo'natilgani «Kirim» ustunida). 🚫 — shundan nematritsa (shu ombor filiallarining birortasi matritsasida yo'q). Qatorni bossangiz → SKU → ombor. Jo'natma fayli hozircha faqat Artel'da — boshqa ta'minotchilar «Kirim» bo'limida.</div>`;
   tmWire(host);
   const u = $('shUnb'); if (u) u.onclick = () => { if (!META.can_upload) return; PK.kind = 'art'; PK.form = null; PK.bind = null; setView('upload'); upSec('k'); };
   host.querySelectorAll('#flG [data-g]').forEach(b => b.onclick = () => { FL.g = b.dataset.g; FL.open.clear(); tmOqim(host); });
