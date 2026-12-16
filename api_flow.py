@@ -59,7 +59,7 @@ async def _sup_label(con, names: list[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-async def _flow(con, f: Filters, user: User) -> dict:
+async def _flow(con, f: Filters, user: User, detail: bool = False) -> dict:
     q, w_, cond, locf = await _base(con, f, user)
     A, B, today = f.date_from, f.date_to, _today()
     d0 = min(A - timedelta(days=WINDOW), today - timedelta(days=WINDOW))
@@ -76,7 +76,9 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
     prev = {"y": [0.0, 0.0], "c": [0.0, 0.0], "yl": [0.0, 0.0]}
     docs = set()
 
-    def add(k, qty, usd):
+    def add(k, qty, usd, doc=None):
+        if detail:                     # Excel: hujjat darajasida (№, sana, manzil)
+            k = k + doc
         g = G[k]
         g[0] += qty
         g[1] += usd
@@ -91,9 +93,10 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
             if A <= s["doc_date"] <= B:
                 docs.add(s["doc_no"])
                 if got > 1e-9:
-                    add((s["product_id"], s["warehouse_id"], "k", m, 0), got, got * pu)
+                    add((s["product_id"], s["warehouse_id"], "k", m, 0), got, got * pu, (s["doc_no"], s["doc_date"], s["dest_key"]))
                 if need > 1e-9:
-                    add((s["product_id"], s["warehouse_id"], "y", m, 1 if late else 0), need, need * pu)
+                    add((s["product_id"], s["warehouse_id"], "y", m, 1 if late else 0), need, need * pu,
+                        (s["doc_no"], s["doc_date"], s["dest_key"]))
             elif s["doc_date"] < A and need > 1e-9 and (today - s["doc_date"]).days <= WINDOW:
                 prev["y"][0] += need
                 prev["y"][1] += need * pu
@@ -105,13 +108,13 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
             m = mflag(r["warehouse_id"], r["product_id"], r["category_id"], wmx, mc)
             if A <= r["doc_date"] <= B:
                 docs.add(r["doc_no"])
-                add((r["product_id"], r["warehouse_id"], "c", m, 0), r["qty"], r["usd"])
+                add((r["product_id"], r["warehouse_id"], "c", m, 0), r["qty"], r["usd"], (r["doc_no"], r["doc_date"], r["dest_key"]))
             elif r["doc_date"] < A and (today - r["doc_date"]).days <= WINDOW:
                 prev["c"][0] += r["qty"]
                 prev["c"][1] += r["usd"]
         elif r["warehouse_id"] is None and A <= r["doc_date"] <= B:     # filialning o'ziga / manzil noma'lum
             docs.add(r["doc_no"])
-            add((r["product_id"], None, "f", 2, 0), r["qty"], r["usd"])
+            add((r["product_id"], None, "f", 2, 0), r["qty"], r["usd"], (r["doc_no"], r["doc_date"], r["dest_key"]))
     unb = await con.fetchrow("""SELECT count(DISTINCT material) n, coalesce(sum(value_usd), 0)::float8 usd FROM sup_ship
                                 WHERE product_id IS NULL AND doc_date BETWEEN $1 AND $2""", A, B)
     out = {"has": bool(await con.fetchval("SELECT 1 FROM sup_ship LIMIT 1")),
@@ -119,7 +122,8 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10""", *q.params)
            "kirim_last": await con.fetchval("SELECT max(rec_date) FROM wh_receipts"),
            "from": A, "to": B, "today": today, "docs": len(docs),
            "sup": await _sup_label(con, sorted({r["supplier"] for r in rows})),
-           "rows": [[k[0], k[1], k[2], round(v[0], 3), round(v[1], 2), k[3], k[4]] for k, v in G.items()],
+           "rows": [[k[0], k[1], k[2], round(v[0], 3), round(v[1], 2), k[3], k[4]] + ([k[5], k[6], k[7]] if detail else [])
+                    for k, v in G.items()],
            "prev": prev, "unbound": {"n": unb["n"], "usd": unb["usd"]}}
     out["prods"] = await _prods(con, {k[0] for k in G})
     out["whs"] = {str(r["id"]): r["name"] for r in await con.fetch("SELECT id, name FROM warehouses")}
@@ -133,6 +137,74 @@ async def flow(f: Filters, request: Request, user: User = Depends(current_user))
             return await _flow(con, f, user)
     return await _M().cached(request, user, "sup_flow",
                              [_today(), f.model_dump(mode="json", exclude={"share_by", "cur", "compare"})], run)
+
+
+@router.post("/flow/export")
+async def flow_export(f: Filters, request: Request, user: User = Depends(current_user)):
+    """Oqim — Excel (botga): hujjat × ombor × tovar × bosqich (kirim qilindi / yo'lda / zakazda / filialga to'g'ri)."""
+    import io
+    import config
+    from aiogram import Bot
+    from aiogram.types import BufferedInputFile
+    from fastapi import HTTPException
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    async with request.app.state.pool.acquire() as con:
+        d = await _flow(con, f, user, detail=True)
+    P, W = d["prods"], d["whs"]
+    stage = {"k": "Kirim qilindi", "y": "Yo'lda", "c": "Zakazda (chiqarilmadi)", "f": "Filialga to'g'ri"}
+    order = {"k": 0, "y": 1, "c": 2, "f": 3}
+    rows = sorted(d["rows"], key=lambda r: (order[r[2]], W.get(str(r[1])) or r[9] or "", str(r[8]), r[7]))
+    wb = Workbook()
+    hfill, hfont = PatternFill("solid", fgColor="4338CA"), Font(bold=True, color="FFFFFF")
+    ws = wb.active
+    ws.title = "Oqim"
+    ws.append(["Bosqich", "Ombor / manzil", "Artel hujjati", "Hujjat sanasi", "Kategoriya", "Brend", "Товар ИД", "Товар",
+               "Dona", "$", "Matritsa", "Kechikmoqda"])
+    for c in ws[1]:
+        c.fill, c.font = hfill, hfont
+    for r in rows:
+        p = P.get(str(r[0])) or ["", "", ""]
+        wh = W.get(str(r[1])) if r[1] is not None else f"Filialga: {(r[9] or '').capitalize()}"
+        ws.append([stage[r[2]], wh, r[7], r[8], p[1], p[2], r[0], p[0], r[3], round(r[4], 2),
+                   {0: "🚫 nematritsa", 1: "matritsada"}.get(r[5], "—"), "ha" if r[6] else ""])
+        ws.cell(ws.max_row, 4).number_format = "DD.MM.YYYY"
+    for i, w_ in enumerate([22, 22, 12, 12, 26, 14, 10, 48, 8, 12, 10, 11], 1):
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = w_
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    # jami: kategoriya × bosqich
+    ws2 = wb.create_sheet("Jami")
+    ws2.append(["Kategoriya", "Zakaz urildi, $", "Kirim qilindi, $", "Yo'lda, $", "Zakazda, $", "Filialga to'g'ri, $",
+                "Zakaz, dona", "Kirim, dona", "Yo'lda, dona", "Zakazda, dona", "Filialga, dona"])
+    for c in ws2[1]:
+        c.fill, c.font = hfill, hfont
+    T: dict = {}
+    for r in d["rows"]:
+        cat = (P.get(str(r[0])) or ["", "—"])[1]
+        t = T.setdefault(cat, {k: [0.0, 0.0] for k in "kycf"})
+        t[r[2]][0] += r[3]
+        t[r[2]][1] += r[4]
+    for cat, t in sorted(T.items(), key=lambda kv: -sum(v[1] for v in kv[1].values())):
+        ws2.append([cat, round(sum(v[1] for v in t.values()), 2)] + [round(t[k][1], 2) for k in "kycf"]
+                   + [round(sum(v[0] for v in t.values()))] + [round(t[k][0]) for k in "kycf"])
+    for i in range(1, 12):
+        ws2.column_dimensions[ws2.cell(1, i).column_letter].width = 26 if i == 1 else 14
+    ws2.freeze_panes = "B2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    if not config.BOT_TOKEN:
+        raise HTTPException(503, "Bot sozlanmagan")
+    bot = Bot(config.BOT_TOKEN)
+    try:
+        await bot.send_document(user.id, BufferedInputFile(buf.getvalue(), filename=f"oqim_{d['from']:%d.%m}-{d['to']:%d.%m}.xlsx"),
+                                caption=f"🔄 Oqim · {d['sup'] or 'Artel'} · {d['from']:%d.%m}–{d['to']:%d.%m} zakazlari: "
+                                        f"kirim qilindi / yo'lda / zakazda · {len(rows)} qator")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
+    finally:
+        await bot.session.close()
+    return {"ok": True, "n": len(rows)}
 
 
 # ---------------------------------------------------------------------------

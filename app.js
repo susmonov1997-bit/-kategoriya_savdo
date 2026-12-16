@@ -2665,7 +2665,7 @@ async function tmOqim(host) {
         FL.last = d.last; [G.date_from, G.date_to] = presetRange(st.preset, d.last);
         if (G.date_to !== d.to) d = await api('supply/flow', G);
       }
-      if (seq !== FL.seq) return; FL.d = d; FL.key = key;
+      if (seq !== FL.seq) return; FL.d = d; FL.key = key; FL.F = G;
     }
     catch (e) { if (seq === FL.seq) { host.innerHTML = `${tmSeg()}<div class="errbox">${esc(e.message)}</div>`; tmWire(host); } return; }
     if (TM.sec !== 'o') return;
@@ -2721,10 +2721,16 @@ async function tmOqim(host) {
       <span class="gsw" id="flU">${[['usd', '$'], ['qty', 'dona']].map(([k, l]) => `<button data-u="${k}" aria-pressed="${FL.u === k}">${l}</button>`).join('')}</span></div>
     ${G.size ? `<div class="ablock fltb"><div class="fltr h"><span class="a">${{cat: 'Kategoriya', wh: 'Ombor', brand: 'Brend'}[FL.g]}</span><span>Zakaz</span><span>Kirim</span><span>Yo'lda</span><span>Chiqmadi</span></div>${rows}</div>`
       : `<div class="card"><div class="empty">Bu davrda zakaz yo'q</div></div>`}
+    ${G.size ? `<button class="btn mxzx" id="flX">⬇ Excel — botga yuborish (kirim · yo'lda · zakazda)</button>` : ''}
     <div class="hint">Zakaz = kirim + yo'lda + chiqmadi (shu davr hujjatlari; filialga to'g'ri jo'natilgani «Kirim» ustunida). 🚫 — shundan nematritsa (shu ombor filiallarining birortasi matritsasida yo'q). Qatorni bossangiz → SKU → ombor. Jo'natma fayli hozircha faqat Artel'da — boshqa ta'minotchilar «Kirim» bo'limida.</div>`;
   tmWire(host);
   const u = $('shUnb'); if (u) u.onclick = () => { if (!META.can_upload) return; PK.kind = 'art'; PK.form = null; PK.bind = null; setView('upload'); upSec('k'); };
   host.querySelectorAll('#flG [data-g]').forEach(b => b.onclick = () => { FL.g = b.dataset.g; FL.open.clear(); tmOqim(host); });
+  const fx = $('flX');
+  if (fx) fx.onclick = async () => { const t0 = fx.textContent; fx.disabled = true; fx.textContent = '⏳ Tayyorlanmoqda…';
+    try { const r = await api('supply/flow/export', FL.F || filters()); fx.textContent = `✅ Botga yuborildi (${nf0.format(r.n)} qator)`; }
+    catch (e) { fx.textContent = '❌ ' + e.message; }
+    setTimeout(() => { fx.disabled = false; fx.textContent = t0; }, 4000); };
   host.querySelectorAll('#flU [data-u]').forEach(b => b.onclick = () => { FL.u = b.dataset.u; tmOqim(host); });
   host.querySelectorAll('[data-fo]').forEach(b => b.onclick = () => { const k = b.dataset.fo; FL.open.has(k) ? FL.open.delete(k) : FL.open.add(k); tmOqim(host); });
 }
