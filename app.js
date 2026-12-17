@@ -2038,7 +2038,7 @@ async function pkOpen(id, keepRes, kirKey) {
   try {
     const d = await api('pending/item/' + id + (kirKey ? '?kirim=' + encodeURIComponent(kirKey) : ''));
     d.kirim = kirKey || null;
-    PK.form = d;
+    PK.form = d; PK.fq = ""; PK.fr = null;
     const last = PK.last && PK.last.grp === PK.grp ? PK.last : null;   // shu kategoriyada oldingi saqlangan tovar
     PK.f = {name: d.item.name || '', category_id: d.cat_id || (last && last.category_id) || null, brand: d.item.brand || '',
             status: (last && last.status) || '', attrs: {}};
@@ -2047,6 +2047,28 @@ async function pkOpen(id, keepRes, kirKey) {
   pkRenderForm();
 }
 function pkBack() { PK.form = null; PK.f = null; pkRenderList(); window.scrollTo(0, 0); }
+// o'xshash tovarni qo'lda qidirish (/api/pending/find)
+function pkFindHtml() {
+  const R = PK.fr;
+  if (!PK.fq || PK.fq.length < 2) return '';
+  if (!R) return `<div class="hint">Qidirilmoqda…</div>`;
+  if (!R.length) return `<div class="hint">«${esc(PK.fq)}» bo'yicha tovar topilmadi</div>`;
+  return R.map((s, i) => `<button class="pkcp" data-cf="${i}"><b>${esc(s.name)}</b> <span class="hint">ID ${s.id} · ${esc(s.cat || '')} · ${esc(s.brand || '')}</span></button>`).join('');
+}
+function pkFindWire() {
+  const i = $('pkFind'); if (!i) return;
+  const wire = () => document.querySelectorAll('[data-cf]').forEach(b => b.onclick = () => pkCopy(PK.fr[+b.dataset.cf]));
+  let tm = null;
+  i.oninput = () => {
+    clearTimeout(tm); PK.fq = i.value.trim(); PK.fr = null;
+    tm = setTimeout(async () => {
+      const q = PK.fq;
+      if (q.length >= 2) { try { const r = await api('pending/find?q=' + encodeURIComponent(q)); if (PK.fq !== q) return; PK.fr = r.items; } catch (e) { PK.fr = []; } }
+      const box = $('pkFindR'); if (box) { box.innerHTML = pkFindHtml(); wire(); }
+    }, 350);
+  };
+  wire();
+}
 async function pkCopy(s) {
   const f = PK.f;
   f.category_id = s.category_id; f.brand = s.brand || f.brand; f.status = s.status || f.status;
@@ -2070,8 +2092,10 @@ function pkRenderForm() {
   ${PK.res ? `<div class="card pkok" style="margin-top:8px">${PK.res}</div>` : ''}
   <div class="card pkform">
     <div><b class="pkt">${esc(x.name || '—')}</b><div class="hint">ID ${x.id}${x.category || x.brand ? ` · faylda: ${esc(x.category || '—')} · ${esc(x.brand || '—')}` : ''}</div><div>${pkChips(x)}</div></div>
-    ${d.similar.length ? `<div class="pksim"><span class="hint">📋 O'xshash tovardan to'ldirish — kategoriya, brend, status va xususiyatlar ko'chiriladi:</span>
-      ${d.similar.map((s, i) => `<button class="pkcp" data-cp="${i}"><b>${esc(s.name)}</b> <span class="hint">${s.score}% · ID ${s.id}</span></button>`).join('')}</div>` : ''}
+    <div class="pksim"><span class="hint">📋 O'xshash tovardan to'ldirish — kategoriya, brend, status va xususiyatlar ko'chiriladi${d.similar.length ? ':' : ''}</span>
+      ${d.similar.map((s, i) => `<button class="pkcp" data-cp="${i}"><b>${esc(s.name)}</b> <span class="hint">${s.score}% · ID ${s.id}</span></button>`).join('')}
+      <input class="pkin" id="pkFind" type="search" autocomplete="off" placeholder="🔍 O'zim qidiraman: model yoki tovar ID" value="${esc(PK.fq || '')}">
+      <div id="pkFindR">${pkFindHtml()}</div></div>
     <div class="pkf"><label>Tovar nomi *</label><input class="pkin" id="pkName" value="${esc(f.name)}"></div>
     <div class="pkg2">
       <div class="pkf"><label>Kategoriya *</label><select class="pkin" id="pkCat"><option value="">— tanlang —</option>
@@ -2094,6 +2118,7 @@ function pkRenderForm() {
   document.querySelectorAll('.pkin[data-a]').forEach(i => i.oninput = () => { f.attrs[+i.dataset.a] = i.value; });
   $('pkCat').onchange = async e => { f.category_id = +e.target.value || null; f.attrs = {}; pkRenderForm(); if (f.category_id) { await pkCat(f.category_id); pkRenderForm(); } };
   document.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => pkCopy(d.similar[+b.dataset.cp]));
+  pkFindWire();
   $('pkSave').onclick = () => pkSave(false);
   $('pkNext').onclick = () => pkSave(true);
 }

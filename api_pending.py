@@ -101,6 +101,26 @@ async def pending_item(pid: int, request: Request, kirim: str | None = None, use
                         for sc, r in sim[:3]]}
 
 
+@router.get("/find")
+async def pending_find(q: str, request: Request, user: User = Depends(uploader)):
+    """O'xshash tovarni qo'lda qidirish (to'ldirish uchun): nom bo'lagi yoki Товар ИД. Ko'pi 12 ta."""
+    import re as _re
+    qs = _re.sub(r"[^0-9a-zа-яёўқғҳ]", "", (q or "").lower())
+    if len(qs) < 2:
+        return {"items": []}
+    async with request.app.state.pool.acquire() as con:
+        rows = await con.fetch(
+            """SELECT p.product_id, p.name, p.category_id, p.brand, p.status, p.attrs, c.name cname FROM products p
+               JOIN categories c ON c.id = p.category_id
+               WHERE regexp_replace(lower(p.name), '[^0-9a-zа-яёўқғҳ]', '', 'g') LIKE '%' || $1 || '%'
+                  OR p.product_id::text = $1
+               ORDER BY (p.product_id::text = $1) DESC, length(p.name), p.name LIMIT 12""", qs)
+    return {"items": [{"id": r["product_id"], "name": r["name"], "category_id": r["category_id"], "brand": r["brand"],
+                       "status": r["status"], "cat": r["cname"],
+                       "attrs": r["attrs"] if isinstance(r["attrs"], dict) else json.loads(r["attrs"] or "{}")}
+                      for r in rows]}
+
+
 @router.get("/cat/{cid}")
 async def pending_cat(cid: int, request: Request, user: User = Depends(uploader)):
     async with request.app.state.pool.acquire() as con:
