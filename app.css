@@ -1058,3 +1058,4 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .tvchart{display:block;position:relative;margin-top:4px}
 #tvSeg{margin-bottom:10px}
 .tvit .m4.pr b{white-space:normal;font-size:12px;line-height:1.25}
+.pkfc{display:block;margin:-2px 0 2px}.pkfc .lnk{border:0;background:none;color:var(--accent);font:600 12px var(--font);padding:0;text-decoration:underline}

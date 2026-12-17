@@ -102,8 +102,9 @@ async def pending_item(pid: int, request: Request, kirim: str | None = None, use
 
 
 @router.get("/find")
-async def pending_find(q: str, request: Request, user: User = Depends(uploader)):
-    """O'xshash tovarni qo'lda qidirish (to'ldirish uchun): nom bo'lagi yoki Товар ИД. Ko'pi 12 ta."""
+async def pending_find(q: str, request: Request, cat: int | None = None, user: User = Depends(uploader)):
+    """O'xshash tovarni qo'lda qidirish (to'ldirish uchun): nom bo'lagi yoki Товар ИД. Ko'pi 12 ta.
+    cat — faqat shu kategoriya ichidan (formada tanlangan kategoriya)."""
     import re as _re
     qs = _re.sub(r"[^0-9a-zа-яёўқғҳ]", "", (q or "").lower())
     if len(qs) < 2:
@@ -112,9 +113,10 @@ async def pending_find(q: str, request: Request, user: User = Depends(uploader))
         rows = await con.fetch(
             """SELECT p.product_id, p.name, p.category_id, p.brand, p.status, p.attrs, c.name cname FROM products p
                JOIN categories c ON c.id = p.category_id
-               WHERE regexp_replace(lower(p.name), '[^0-9a-zа-яёўқғҳ]', '', 'g') LIKE '%' || $1 || '%'
-                  OR p.product_id::text = $1
-               ORDER BY (p.product_id::text = $1) DESC, length(p.name), p.name LIMIT 12""", qs)
+               WHERE (regexp_replace(lower(p.name), '[^0-9a-zа-яёўқғҳ]', '', 'g') LIKE '%' || $1 || '%'
+                      OR p.product_id::text = $1)
+                 AND ($2::int IS NULL OR p.category_id = $2)
+               ORDER BY (p.product_id::text = $1) DESC, length(p.name), p.name LIMIT 12""", qs, cat)
     return {"items": [{"id": r["product_id"], "name": r["name"], "category_id": r["category_id"], "brand": r["brand"],
                        "status": r["status"], "cat": r["cname"],
                        "attrs": r["attrs"] if isinstance(r["attrs"], dict) else json.loads(r["attrs"] or "{}")}

@@ -2038,7 +2038,7 @@ async function pkOpen(id, keepRes, kirKey) {
   try {
     const d = await api('pending/item/' + id + (kirKey ? '?kirim=' + encodeURIComponent(kirKey) : ''));
     d.kirim = kirKey || null;
-    PK.form = d; PK.fq = ""; PK.fr = null;
+    PK.form = d; PK.fq = ""; PK.fr = null; PK.fall = false;
     const last = PK.last && PK.last.grp === PK.grp ? PK.last : null;   // shu kategoriyada oldingi saqlangan tovar
     PK.f = {name: d.item.name || '', category_id: d.cat_id || (last && last.category_id) || null, brand: d.item.brand || '',
             status: (last && last.status) || '', attrs: {}};
@@ -2055,6 +2055,12 @@ function pkFindHtml() {
   if (!R.length) return `<div class="hint">«${esc(PK.fq)}» bo'yicha tovar topilmadi</div>`;
   return R.map((s, i) => `<button class="pkcp" data-cf="${i}"><b>${esc(s.name)}</b> <span class="hint">ID ${s.id} · ${esc(s.cat || '')} · ${esc(s.brand || '')}</span></button>`).join('');
 }
+async function pkFindRun() {
+  const q = PK.fq || '', cid = PK.fall ? null : PK.f.category_id;
+  if (q.length < 2) return;
+  try { const r = await api('pending/find?q=' + encodeURIComponent(q) + (cid ? '&cat=' + cid : '')); if (PK.fq !== q) return; PK.fr = r.items; }
+  catch (e) { PK.fr = []; }
+}
 function pkFindWire() {
   const i = $('pkFind'); if (!i) return;
   const wire = () => document.querySelectorAll('[data-cf]').forEach(b => b.onclick = () => pkCopy(PK.fr[+b.dataset.cf]));
@@ -2063,10 +2069,12 @@ function pkFindWire() {
     clearTimeout(tm); PK.fq = i.value.trim(); PK.fr = null;
     tm = setTimeout(async () => {
       const q = PK.fq;
-      if (q.length >= 2) { try { const r = await api('pending/find?q=' + encodeURIComponent(q)); if (PK.fq !== q) return; PK.fr = r.items; } catch (e) { PK.fr = []; } }
+      await pkFindRun();
       const box = $('pkFindR'); if (box) { box.innerHTML = pkFindHtml(); wire(); }
     }, 350);
   };
+  const fa = $('pkFall');
+  if (fa) fa.onclick = async () => { PK.fall = !PK.fall; PK.fr = null; await pkFindRun(); pkRenderForm(); };
   wire();
 }
 async function pkCopy(s) {
@@ -2095,6 +2103,7 @@ function pkRenderForm() {
     <div class="pksim"><span class="hint">📋 O'xshash tovardan to'ldirish — kategoriya, brend, status va xususiyatlar ko'chiriladi${d.similar.length ? ':' : ''}</span>
       ${d.similar.map((s, i) => `<button class="pkcp" data-cp="${i}"><b>${esc(s.name)}</b> <span class="hint">${s.score}% · ID ${s.id}</span></button>`).join('')}
       <input class="pkin" id="pkFind" type="search" autocomplete="off" placeholder="🔍 O'zim qidiraman: model yoki tovar ID" value="${esc(PK.fq || '')}">
+      ${f.category_id ? `<span class="hint pkfc">${PK.fall ? 'butun spravochnikdan' : `faqat «${esc((d.categories.find(c => c.id === f.category_id) || {}).name || '')}» ichida`} · <button class="lnk" id="pkFall">${PK.fall ? 'shu kategoriya ichida' : 'hammasidan qidirish'}</button></span>` : ''}
       <div id="pkFindR">${pkFindHtml()}</div></div>
     <div class="pkf"><label>Tovar nomi *</label><input class="pkin" id="pkName" value="${esc(f.name)}"></div>
     <div class="pkg2">
@@ -2116,7 +2125,7 @@ function pkRenderForm() {
   $('pkStatus').oninput = e => { f.status = e.target.value; document.querySelectorAll('.pkst [data-st]').forEach(b => b.classList.remove('on')); };
   document.querySelectorAll('.pkst [data-st]').forEach(b => b.onclick = () => { f.status = f.status === b.dataset.st ? '' : b.dataset.st; pkRenderForm(); });
   document.querySelectorAll('.pkin[data-a]').forEach(i => i.oninput = () => { f.attrs[+i.dataset.a] = i.value; });
-  $('pkCat').onchange = async e => { f.category_id = +e.target.value || null; f.attrs = {}; pkRenderForm(); if (f.category_id) { await pkCat(f.category_id); pkRenderForm(); } };
+  $('pkCat').onchange = async e => { f.category_id = +e.target.value || null; f.attrs = {}; PK.fr = null; pkRenderForm(); if (f.category_id) await pkCat(f.category_id); await pkFindRun(); pkRenderForm(); };
   document.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => pkCopy(d.similar[+b.dataset.cp]));
   pkFindWire();
   $('pkSave').onclick = () => pkSave(false);
