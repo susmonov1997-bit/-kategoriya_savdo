@@ -2085,6 +2085,37 @@ async function pkCopy(s) {
   for (const [k, v] of Object.entries(s.attrs || {})) if (/^a\d+$/.test(k) && v != null) f.attrs[+k.slice(1)] = String(v);
   pkRenderForm();
 }
+// Ro'yxatli maydon (datalist o'rniga): bosilganda — hamma variantlar (yozilgan qiymat o'chirilmasdan ham),
+// yozilsa — filtrlanadi; variant tanlansa qiymat almashadi. Yangi qiymatni yozish ham mumkin.
+function comboWire(root) {
+  if (!root) return;
+  root.querySelectorAll('input[list]').forEach(inp => {
+    const dl = document.getElementById(inp.getAttribute('list'));
+    const opts = dl ? [...dl.options].map(o => o.value).filter(Boolean) : [];
+    inp.removeAttribute('list');
+    if (!opts.length) return;
+    inp.classList.add('cbx'); inp.setAttribute('autocomplete', 'off');
+    const box = document.createElement('div'); box.className = 'cbl'; box.hidden = true; inp.after(box);
+    let typed = false;
+    const show = () => {
+      const q = typed ? inp.value.trim().toLowerCase() : '';
+      const L = opts.filter(v => !q || v.toLowerCase().includes(q)).slice(0, 60);
+      box.innerHTML = L.map(v => `<button type="button" data-v="${esc(v)}" class="${v === inp.value ? 'on' : ''}">${esc(v)}</button>`).join('');
+      box.hidden = !L.length;
+    };
+    inp.addEventListener('focus', () => { typed = false; show(); });
+    inp.addEventListener('click', () => { if (box.hidden) { typed = false; show(); } });
+    inp.addEventListener('input', () => { if (inp.dataset.cbset) return; typed = true; show(); });
+    inp.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 150));
+    box.addEventListener('pointerdown', e => e.preventDefault());     // fokus inputda qoladi
+    box.addEventListener('click', e => {
+      const b = e.target.closest('[data-v]'); if (!b) return;
+      inp.value = b.dataset.v; inp.dataset.cbset = '1';
+      inp.dispatchEvent(new Event('input', {bubbles: true}));
+      delete inp.dataset.cbset; box.hidden = true; typed = false; inp.blur();
+    });
+  });
+}
 function pkRenderForm() {
   const d = PK.form, f = PK.f, x = d.item, C = PK.cat[f.category_id];
   const grp = {}; d.categories.forEach(c => (grp[c.grp] = grp[c.grp] || []).push(c));
@@ -2129,6 +2160,7 @@ function pkRenderForm() {
   document.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => pkCopy(d.similar[+b.dataset.cp]));
   pkFindWire();
   $('pkSave').onclick = () => pkSave(false);
+  comboWire($('pkBody'));
   $('pkNext').onclick = () => pkSave(true);
 }
 async function pkSave(next) {
@@ -2245,6 +2277,7 @@ function edRenderForm() {
     catch (er) { b.disabled = false; $('edErr').innerHTML = `<div class="errbox">${esc(er.message)}</div>`; }
   });
   $('edSave').onclick = edSave;
+  comboWire($('edBody'));
 }
 async function edSave() {
   const f = ED.f, x = ED.d.item, err = m => { $('edErr').innerHTML = `<div class="errbox">${esc(m)}</div>`; };

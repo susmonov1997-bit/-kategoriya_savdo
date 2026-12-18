@@ -1059,3 +1059,8 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 #tvSeg{margin-bottom:10px}
 .tvit .m4.pr b{white-space:normal;font-size:12px;line-height:1.25}
 .pkfc{display:block;margin:-2px 0 2px}.pkfc .lnk{border:0;background:none;color:var(--accent);font:600 12px var(--font);padding:0;text-decoration:underline}
+.pkf{position:relative}
+.pkin.cbx{padding-right:30px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236B7385' stroke-width='2' fill='none'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center}
+.cbl{position:absolute;left:0;right:0;top:100%;z-index:30;margin-top:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #0002;max-height:240px;overflow-y:auto;padding:4px}
+.cbl button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 10px;border-radius:8px;font:500 14px var(--font);color:var(--ink)}
+.cbl button.on{background:var(--accent-soft);color:var(--accent);font-weight:700}.cbl button:active{background:var(--card-2)}
