@@ -12,7 +12,8 @@ import re
 
 from loaders_common import name_key
 
-AUTO = 90                       # shu % va undan yuqori, ziddiyatsiz — ishonchli (✓ avtomatik)
+AUTO = 90                       # o'xshashlik rangi: shu % va undan yuqori — yashil (faqat ko'rsatish uchun)
+_HARD = re.compile(r"mos emas|brend nomda")   # hal qilinmagan ogohlantirishlar — belgi avtomatik qo'yilmaydi
 MIN = 60                        # bundan past — taklif yo'q
 _NUM = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -281,7 +282,8 @@ async def suggest(con, skus: list[dict]) -> dict[int, dict]:
             # ko'rsatish uchun: xususiyatlar tartibida [qiymat, nomdan olinganmi]
             "vals": [[attrs[k], k in fixed] for k in order.get(cid, []) if attrs.get(k) not in (None, "")],
             "warn": "; ".join(warn) or None,
-            "auto": score >= AUTO and not warn,
+            # o'xshashi bor va nomdagi qiymatlar/brend hal qilingan bo'lsa — belgilanadi (foizdan qat'i nazar)
+            "auto": not any(_HARD.search(w) for w in warn),
         }
     return out
 

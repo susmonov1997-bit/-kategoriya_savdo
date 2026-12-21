@@ -161,7 +161,7 @@ async def build_missing_xlsx(con: asyncpg.Connection, report: dict) -> bytes | N
     wi.append(["Spravochnikda yo'q filial", len(brs), "summa", round(sum(b.get("amount") or 0 for b in brs))])
     wi.append([])
     wi.append(["Qanday ishlatiladi:"])
-    wi.append(["1. «Tovarlar» varag'ida takliflar oldindan to'ldirilgan (eng o'xshash tovardan): YASHIL — ishonchli (≥90%), SARIQ — tekshiring yoki to'ldiring; KULRANG — boshqa kategoriyaniki, bo'sh qoladi. «⚑» ustunlar — ma'lumot uchun, yuklashda hisobga olinmaydi."])
+    wi.append(["1. «Tovarlar» varag'ida takliflar oldindan to'ldirilgan (eng o'xshash tovardan): YASHIL — o'xshash tovardan, nomdagi diagonal/litr/BTU va brend bilan, SARIQ — nomdagi raqam yoki brend aniqlanmagan yoki taklif yo'q: tekshiring, to'ldiring; KULRANG — boshqa kategoriyaniki, bo'sh qoladi. «⚑» ustunlar — ma'lumot uchun, yuklashda hisobga olinmaydi."])
     wi.append(["2. Faylni botga yuboring — tovar spravochnigi sifatida yuklanadi (faqat shu SKU'lar qo'shiladi)."])
     wi.append(["3. «Filiallar» varag'ini filial spravochnigingizga ko'chiring (Территория, Кластер) va yuklang."])
     wi.append(["4. Savdo faylini qayta yuklash shart emas — bu SKU/filiallar savdosi saqlab qo'yilgan va spravochnik yuklanishi bilan avtomatik qo'shiladi."])

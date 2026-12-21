@@ -1904,23 +1904,21 @@ function pkRenderIds() {
   if (tab === 's') {
     const ck = PK.ck, nck = sitems.filter(i => ck.has(i.id)).length;
     // tezkor belgilash: ≥ 90% (ziddiyatsiz) va ≥ 80% (nomdan tuzatilgan raqam bilan ham; «nomga mos emas» — yo'q)
-    const thr = [[SG.auto, i => i.sug.auto], [80, i => i.sug.score >= 80 && !/mos emas|brend nomda/.test(i.sug.warn || '')]]
-      .map(([t, f]) => { const xs = sitems.filter(f); return {t, xs, all: xs.length && xs.every(i => ck.has(i.id))}; })
-      .filter((x, k, a) => x.xs.length && (k === 0 || x.xs.length !== a[0].xs.length));
+    const allOn = sitems.length && sitems.every(i => ck.has(i.id)), nhard = sitems.filter(i => !i.sug.auto).length;
     host.innerHTML = head + `<div class="pkbh"><span class="hint">O'xshash tovardan: kategoriya, brend, status, xususiyatlar</span>
-        <span class="pkthr">${thr.map((x, k) => `<button class="lnk" data-thr="${k}">${x.all ? `☐ ≥ ${x.t}% olish` : `☑ ≥ ${x.t}% hammasi`} <span class="pkn">${x.xs.length}</span></button>`).join('')}</span></div>
+        <span class="pkthr"><button class="lnk" id="pkAll">${allOn ? '☐ belgilarni olish' : '☑ hammasi'} <span class="pkn">${sitems.length}</span></button></span></div>
       <div class="pkbl">${sitems.slice(0, PK.lim).map(x => { const s = x.sug, on = ck.has(x.id), sc = s.score >= SG.auto ? 'g' : 'y';
         return `<div class="pkbr" data-bo="${x.id}"><button class="pkck${on ? ' on' : ''}" data-ck="${x.id}" aria-pressed="${on}">${on ? '✓' : ''}</button>
           <div class="pkbx"><b>${esc(x.name || '—')}</b><span class="m">ID ${x.id}${x.sales_amount ? ' · savdo ' + money(x.sales_amount) : x.stock_qty ? ` · qoldiq ${nf0.format(Math.round(x.stock_qty))} dona` : ''}</span>
-          <div class="pkbs"><div>← <b>${esc(s.sug.name)}</b> <span class="pksc ${sc}">${s.score}%</span>${s.warn ? ` · <span class="wr">${esc(s.warn)}</span>` : ''}</div>
+          <div class="pkbs"><div>← <b>${esc(s.sug.name)}</b> <span class="pksc ${sc}">${s.score}%</span>${s.warn ? ` · <span class="${s.auto ? 'm2' : 'wr'}">${esc(s.warn)}</span>` : ''}</div>
             <span class="m">${[s.brand ? (s.bn ? `<b>${esc(s.brand)}</b> (nomdan)` : esc(s.brand)) : '<span class="wr">brend yo\'q</span>', ...s.vals.map(v => v[1] ? `<b>${esc(v[0])}</b> (nomdan)` : esc(v[0]))].join(' · ')}</span></div></div></div>`; }).join('')}</div>
       ${sitems.length > PK.lim ? `<button class="more" id="pkMore">Yana ${sitems.length - PK.lim} ta ▾</button>` : ''}
-      <div class="hint pkh">Qatorni bossangiz — oddiy forma (tuzatib saqlash). Nomdagi raqamlar (diagonal, BTU, kg, litr) taklifdagidan farq qilsa — ogohlantirish va nomdagisi olinadi; belgi avtomatik qo'yilmaydi.</div>
+      <div class="hint pkh">O'xshashi topilganlar belgilangan; diagonal, litr, BTU va brend tovar nomidan olinadi. ${nhard ? `Belgisizlar (${nhard}) — nomdagi raqam yoki brend aniqlanmagan, tekshirib belgilang. ` : ''}Qatorni bossangiz — oddiy forma (tuzatib saqlash).</div>
       <div id="pkErr"></div>
       <div class="pkbar"><button class="btn" id="pkClr"${nck ? '' : ' disabled'}>Tozalash</button><button class="btn primary" id="pkBulk"${nck && !PK.busy ? '' : ' disabled'}>${PK.busy ? 'Saqlanmoqda…' : `✓ Tanlangan ${nck} tasini saqlash`}</button></div>`;
     host.querySelectorAll('[data-ck]').forEach(b => b.onclick = e => { e.stopPropagation(); const id = +b.dataset.ck; ck.has(id) ? ck.delete(id) : ck.add(id); pkRenderList(); });
     host.querySelectorAll('[data-bo]').forEach(b => b.onclick = () => pkOpen(+b.dataset.bo));
-    host.querySelectorAll('[data-thr]').forEach(b => b.onclick = () => { const x = thr[+b.dataset.thr]; x.xs.forEach(i => x.all ? ck.delete(i.id) : ck.add(i.id)); pkRenderList(); });
+    $('pkAll').onclick = () => { sitems.forEach(i => allOn ? ck.delete(i.id) : ck.add(i.id)); pkRenderList(); };
     $('pkClr').onclick = () => { ck.clear(); pkRenderList(); };
     $('pkBulk').onclick = () => pkBulkSave(sitems.filter(i => ck.has(i.id)));
   } else {
