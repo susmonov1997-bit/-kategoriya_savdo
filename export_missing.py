@@ -21,6 +21,7 @@ from loaders_common import name_key
 
 HEAD_FILL = PatternFill("solid", fgColor="DDE7F5")
 TODO_FILL = PatternFill("solid", fgColor="FFF4CC")
+OK_FILL = PatternFill("solid", fgColor="E2F0D9")      # ishonchli taklif bilan to'ldirilgan
 NA_FILL = PatternFill("solid", fgColor="E7E7E7")       # boshqa kategoriyaning ustuni — to'ldirilmaydi
 NA_FONT = Font(color="9A9A9A")
 BOLD = Font(bold=True)
@@ -66,10 +67,20 @@ async def build_missing_xlsx(con: asyncpg.Connection, report: dict) -> bytes | N
     cats = {name_key(r["name"]): r for r in await con.fetch("SELECT id, name, grp FROM categories")}
     owners = {r["name_key"]: r["grp"] for r in await con.fetch("SELECT name_key, grp FROM category_owner_list")}
     attr_rows = await con.fetch(
-        "SELECT category_id, name, unit FROM category_attributes WHERE is_filter ORDER BY category_id, sort_order, slot")
+        "SELECT category_id, slot, name, unit FROM category_attributes WHERE is_filter ORDER BY category_id, sort_order, slot")
     attrs_by_cat: dict[int, list[str]] = {}
+    slot_col: dict[tuple, str] = {}                       # (kategoriya, slot) → ustun nomi
     for a in attr_rows:
-        attrs_by_cat.setdefault(a["category_id"], []).append(f"{a['name']} ({a['unit']})" if a["unit"] else a["name"])
+        col = f"{a['name']} ({a['unit']})" if a["unit"] else a["name"]
+        attrs_by_cat.setdefault(a["category_id"], []).append(col)
+        slot_col[(a["category_id"], a["slot"])] = col
+    # takliflar: eng o'xshash tovardan brend, status, xususiyatlar (pending_suggest.py)
+    try:
+        from pending_suggest import suggest
+        sug = await suggest(con, [{"product_id": s.get("product_id"), "name": s.get("name"), "category": s.get("category"),
+                                   "brand": s.get("brand")} for s in skus if s.get("product_id")])
+    except Exception:  # noqa: BLE001
+        sug = {}
 
     attr_cols: list[str] = []
     for s in skus:
@@ -82,28 +93,44 @@ async def build_missing_xlsx(con: asyncpg.Connection, report: dict) -> bytes | N
     # --- 1. Tovarlar (spravochnik formatida) ---
     ws = wb.active
     ws.title = "Tovarlar"
-    head = ["Группа", "Категория", "Товар Ид", "Товар номи", "Бренд", "Статус"] + attr_cols
+    head = ["Группа", "Категория", "Товар Ид", "Товар номи", "Бренд", "Статус"] + attr_cols + ["⚑ Taklif (o'xshash tovar)", "⚑ %"]
     ws.append(head)
     own_cols: list[set[str]] = []                         # har qatorda o'z kategoriyasining ustunlari
+    tone: list[str | None] = []                           # 'g' — ishonchli, 'y' — tekshiring, None — taklif yo'q
     for s in sorted(skus, key=lambda x: (x.get("category") or "", -(x.get("amount") or 0))):
         k = name_key(s.get("category"))
         grp = (cats[k]["grp"] if k in cats else None) or owners.get(k)
-        ws.append([grp, s.get("category"), s.get("product_id"), s.get("name"), s.get("brand"), None]
-                  + [None] * len(attr_cols))
+        g = sug.get(s.get("product_id"))
+        vals = {}
+        if g:
+            for slot, v in g["attrs"].items():
+                col = slot_col.get((g["category_id"], int(slot)))
+                if col:
+                    vals[col] = v
+        ws.append([grp, s.get("category"), s.get("product_id"), s.get("name"), s.get("brand") or (g and g["brand"]),
+                   g["status"] if g else None] + [vals.get(c) for c in attr_cols]
+                  + ([f"{g['sug']['name']} · {g['sug']['id']}" + (f" · ⚠ {g['warn']}" if g["warn"] else ""), g["score"]]
+                     if g else ["— topilmadi", None]))
         own_cols.append(set(attrs_by_cat.get(cats[k]["id"], [])) if k in cats else set(attr_cols))
+        tone.append(("g" if g["auto"] else "y") if g else None)
     for i, h in enumerate(head, 1):
         cell = ws.cell(row=1, column=i)
         cell.font, cell.fill = BOLD, HEAD_FILL
     # sariq — shu qatorda to'ldiriladi (Статус + o'z kategoriyasining xususiyatlari); kulrang — kerak emas
+    # rang: yashil — ishonchli taklif bilan to'ldirilgan, sariq — tekshiring / to'ldiring, kulrang — kerak emas
     for r, own in enumerate(own_cols, start=2):
-        ws.cell(row=r, column=6).fill = TODO_FILL
+        fill = OK_FILL if tone[r - 2] == "g" else TODO_FILL
+        ws.cell(row=r, column=5).fill = fill
+        ws.cell(row=r, column=6).fill = fill
         for i, col in enumerate(attr_cols, start=7):
             cell = ws.cell(row=r, column=i)
             if col in own:
-                cell.fill = TODO_FILL
+                cell.fill = fill
             else:
                 cell.fill, cell.font = NA_FILL, NA_FONT
                 cell.value = None
+        for i in (len(head) - 1, len(head)):
+            ws.cell(row=r, column=i).font = NA_FONT
     ws.freeze_panes = "C2"
     _autowidth(ws)
 
@@ -134,7 +161,7 @@ async def build_missing_xlsx(con: asyncpg.Connection, report: dict) -> bytes | N
     wi.append(["Spravochnikda yo'q filial", len(brs), "summa", round(sum(b.get("amount") or 0 for b in brs))])
     wi.append([])
     wi.append(["Qanday ishlatiladi:"])
-    wi.append(["1. «Tovarlar» varag'ida faqat SARIQ kataklarni to'ldiring (Статус va o'z kategoriyasining xususiyatlari); KULRANG — boshqa kategoriyaniki, bo'sh qoladi."])
+    wi.append(["1. «Tovarlar» varag'ida takliflar oldindan to'ldirilgan (eng o'xshash tovardan): YASHIL — ishonchli (≥90%), SARIQ — tekshiring yoki to'ldiring; KULRANG — boshqa kategoriyaniki, bo'sh qoladi. «⚑» ustunlar — ma'lumot uchun, yuklashda hisobga olinmaydi."])
     wi.append(["2. Faylni botga yuboring — tovar spravochnigi sifatida yuklanadi (faqat shu SKU'lar qo'shiladi)."])
     wi.append(["3. «Filiallar» varag'ini filial spravochnigingizga ko'chiring (Территория, Кластер) va yuklang."])
     wi.append(["4. Savdo faylini qayta yuklash shart emas — bu SKU/filiallar savdosi saqlab qo'yilgan va spravochnik yuklanishi bilan avtomatik qo'shiladi."])
@@ -278,8 +305,25 @@ async def pending_report(con: asyncpg.Connection) -> dict:
                   FROM sales_pending sp
                   WHERE NOT EXISTS (SELECT 1 FROM branches b WHERE b.name_key = sp.branch_key)
                   GROUP BY sp.branch_key ORDER BY sum(sp.amount) DESC""")]
+    # kuzatilmaydigan kategoriyalar (032_pending_ignore.sql) — ro'yxatdan chiqariladi, alohida yig'indi
+    ign_rows = await con.fetch("SELECT cat_key, name FROM pending_ignore")
+    ign = {r["cat_key"]: r["name"] for r in ign_rows}
+    ignored: dict = {}
+    if ign:
+        keep = []
+        for x in skus:
+            k = name_key(x.get("category"))
+            if k in ign:
+                g = ignored.setdefault(k, {"category": ign[k], "n": 0, "amount": 0.0})
+                g["n"] += 1
+                g["amount"] += x.get("amount") or 0
+            else:
+                keep.append(x)
+        skus = keep
     return {"cumulative": True, "asof": _date.today().strftime("%d.%m.%Y"),
-            "unknown_skus": skus, "unknown_branches": brs}
+            "unknown_skus": skus, "unknown_branches": brs,
+            "ignored": sorted(ignored.values(), key=lambda g: -g["amount"]) + [
+                {"category": n, "n": 0, "amount": 0.0} for k, n in ign.items() if k not in ignored]}
 
 
 def pending_text(rep: dict, top: int = 5) -> str:
@@ -311,7 +355,11 @@ def pending_text(rep: dict, top: int = 5) -> str:
         out += ["", f"Qoldig'i eng ko'p {len(big)} ta:"]
         for i, s in enumerate(big, 1):
             out.append(f"{i}. {esc(s['name'] or s['product_id'])} · {esc(s['category'])} — {s.get('stock_qty') or 0:,.0f} dona".replace(",", " "))
-    out += ["", "📎 Excel'ni to'ldirib botga yuboring — savdo va qoldiq avtomatik qo'shiladi."]
+    ign = [g for g in rep.get("ignored") or [] if g.get("n")]
+    if ign:
+        out += ["", f"🙈 Kuzatilmaydi: {len(ign)} kategoriya · {sum(g['n'] for g in ign)} SKU (ro'yxatga kirmadi)"]
+    out += ["", "📎 Excel'da takliflar oldindan to'ldirilgan (yashil — ishonchli, sariq — tekshiring). "
+                "To'ldirib botga yuboring — savdo va qoldiq avtomatik qo'shiladi."]
     return "\n".join(out)
 
 

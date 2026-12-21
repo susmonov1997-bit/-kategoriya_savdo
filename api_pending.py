@@ -8,6 +8,9 @@ GET  /api/pending/list            ro'yxat (summa bo'yicha)
 GET  /api/pending/item/{pid}      forma uchun: tovar, kategoriyalar, taklif kategoriya, o'xshash tovarlar, statuslar
 GET  /api/pending/cat/{cid}       kategoriya xususiyatlari (+ bazadagi qiymatlar) va brendlar
 POST /api/pending/save            saqlash va ulash
+GET  /api/pending/suggest?cat=    kategoriya ichida takliflar (eng o'xshash tovardan)
+POST /api/pending/save_bulk       tanlangan takliflarni birdaniga saqlash
+POST /api/pending/ignore          fayldagi kategoriyani kuzatilmaydigan qilish / qaytarish
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from pydantic import BaseModel
 from api_auth import User
 from api_upload import uploader
 from loaders_common import clean_text, name_key, to_number
+from pending_suggest import suggest
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/pending")
@@ -42,11 +46,21 @@ def _item(s: dict) -> dict:
 async def pending_list(request: Request, user: User = Depends(uploader)):
     async with request.app.state.pool.acquire() as con:
         rep = await _report(con)
-    items = [_item(s) for s in rep.get("unknown_skus") or []]
+    skus = rep.get("unknown_skus") or []
+    items = [_item(s) for s in skus]
+    try:
+        async with request.app.state.pool.acquire() as con:
+            sug = await suggest(con, skus)
+    except Exception:  # noqa: BLE001
+        log.exception("Takliflar hisoblanmadi")
+        sug = {}
+    for x in items:
+        g = sug.get(x["id"])
+        x["sug"] = (2 if g["auto"] else 1) if g else 0
     # savdo summasi bo'yicha; savdosi yo'qlar — qoldiq summasi bo'yicha (kamayish tartibida)
     items.sort(key=lambda x: (0 if x["sales_amount"] > 0 else 1, -x["sales_amount"], -x["stock_amount"], -x["stock_qty"],
                               -x["mx_branches"]))
-    return {"items": items, "branches": len(rep.get("unknown_branches") or []),
+    return {"items": items, "branches": len(rep.get("unknown_branches") or []), "ignored": rep.get("ignored") or [],
             "sum": {"amount": sum(x["sales_amount"] for x in items), "stock": sum(x["stock_qty"] for x in items),
                     "mx": sum(1 for x in items if x["mx_branches"])}}
 
@@ -148,54 +162,146 @@ class SaveReq(BaseModel):
     kirim_key: str | None = None        # kirim faylidagi nom (prod_key) — shu tovarga bog'lanadi
 
 
-@router.post("/save")
-async def pending_save(req: SaveReq, request: Request, user: User = Depends(uploader)):
-    from fact import ensure_fact
-    from matrix_sync import rebind_products
-    from pending import resolve_pending
-
+async def _insert(con, req: SaveReq, uid: int) -> None:
+    """Bitta tovarni products'ga yozadi (tranzaksiya ichida chaqiriladi). Xato — HTTPException."""
     name, brand = clean_text(req.name), clean_text(req.brand)
     if not name or not brand:
         raise HTTPException(400, "Tovar nomi va brend majburiy")
-    pool = request.app.state.pool
-    async with pool.acquire() as con:
-        types = {r["slot"]: r["data_type"] for r in await con.fetch(
-            "SELECT slot, data_type FROM category_attributes WHERE category_id = $1", req.category_id)}
-        if not await con.fetchval("SELECT 1 FROM categories WHERE id = $1", req.category_id):
-            raise HTTPException(400, "Kategoriya topilmadi")
-        attrs = {}
-        for slot, v in req.attrs.items():
-            if slot not in types or v is None or (isinstance(v, str) and not v.strip()):
-                continue
-            if types[slot] == "number":
-                n = to_number(v)
-                attrs[f"a{slot}"] = n if n is not None else str(v).strip()
-            else:
-                attrs[f"a{slot}"] = clean_text(v)
-        async with con.transaction():
-            ok = await con.fetchval(
-                """INSERT INTO products (product_id, name, category_id, brand, status, attrs)
-                   VALUES ($1, $2, $3, $4, $5, $6::jsonb) ON CONFLICT (product_id) DO NOTHING RETURNING 1""",
-                req.product_id, name, req.category_id, brand, clean_text(req.status),
-                json.dumps(attrs, ensure_ascii=False))
-            if not ok:
-                raise HTTPException(409, "Bu tovar allaqachon spravochnikda bor")
-            if req.kirim_key:
-                await _alias(con, req.kirim_key, req.product_id, user.id)
-            res = await resolve_pending(con)
-        mx = 0
-        try:
-            mx = await rebind_products(con)
-        except Exception:  # noqa: BLE001
-            log.exception("Matritsa ID bo'yicha qayta bog'lanmadi")
+    types = {r["slot"]: r["data_type"] for r in await con.fetch(
+        "SELECT slot, data_type FROM category_attributes WHERE category_id = $1", req.category_id)}
+    if not await con.fetchval("SELECT 1 FROM categories WHERE id = $1", req.category_id):
+        raise HTTPException(400, "Kategoriya topilmadi")
+    attrs = {}
+    for slot, v in req.attrs.items():
+        if slot not in types or v is None or (isinstance(v, str) and not v.strip()):
+            continue
+        if types[slot] == "number":
+            n = to_number(v)
+            attrs[f"a{slot}"] = n if n is not None else str(v).strip()
+        else:
+            attrs[f"a{slot}"] = clean_text(v)
+    ok = await con.fetchval(
+        """INSERT INTO products (product_id, name, category_id, brand, status, attrs)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb) ON CONFLICT (product_id) DO NOTHING RETURNING 1""",
+        req.product_id, name, req.category_id, brand, clean_text(req.status),
+        json.dumps(attrs, ensure_ascii=False))
+    if not ok:
+        raise HTTPException(409, "Bu tovar allaqachon spravochnikda bor")
+    if req.kirim_key:
+        await _alias(con, req.kirim_key, req.product_id, uid)
+
+
+async def _after_save(con, pool) -> tuple[dict, int]:
+    """Kutayotgan savdo/qoldiq/matritsani ulash va sales_fact'ni yangilash — bir marta."""
+    from matrix_sync import rebind_products
+    from pending import resolve_pending
+
+    async with con.transaction():
+        res = await resolve_pending(con)
+    mx = 0
+    try:
+        mx = await rebind_products(con)
+    except Exception:  # noqa: BLE001
+        log.exception("Matritsa ID bo'yicha qayta bog'lanmadi")
+    return res, mx
+
+
+async def _fact(pool) -> None:
+    from fact import ensure_fact
     try:
         await ensure_fact(pool)
     except Exception:  # noqa: BLE001
         log.exception("sales_fact qayta qurilmadi — API keyingi so'rovda quradi")
-    log.info("Kutayotgan tovar qo'lda qo'shildi: %s (%s) — user %s", req.product_id, name, user.id)
+
+
+def _res(res: dict, mx: int) -> dict:
     return {"ok": True, "sales_rows": res["rows"], "sales_amount": res["amount"], "stock_rows": res.get("stock_rows", 0),
             "stock_qty": res.get("stock_qty", 0), "mx_rows": mx, "rec_rows": res.get("rec_rows", 0),
             "rec_qty": res.get("rec_qty", 0)}
+
+
+@router.post("/save")
+async def pending_save(req: SaveReq, request: Request, user: User = Depends(uploader)):
+    pool = request.app.state.pool
+    async with pool.acquire() as con:
+        async with con.transaction():
+            await _insert(con, req, user.id)
+        res, mx = await _after_save(con, pool)
+    await _fact(pool)
+    log.info("Kutayotgan tovar qo'lda qo'shildi: %s (%s) — user %s", req.product_id, req.name, user.id)
+    return _res(res, mx)
+
+
+# ---------------------------------------------------------------------------
+# Tezroq to'ldirish: takliflar, ommaviy saqlash, kuzatilmaydigan kategoriyalar
+@router.get("/suggest")
+async def pending_suggest(cat: str, request: Request, user: User = Depends(uploader)):
+    """Fayldagi kategoriya bo'yicha kutayotgan SKU'lar va har biriga eng o'xshash tovardan taklif."""
+    key = name_key(cat) if cat != "—" else None
+    async with request.app.state.pool.acquire() as con:
+        rep = await _report(con)
+        skus = [s for s in rep.get("unknown_skus") or [] if name_key(s.get("category")) == key]
+        sug = await suggest(con, skus)
+    out = []
+    for s in skus:
+        x = _item(s)
+        x["sug"] = sug.get(s["product_id"])
+        out.append(x)
+    out.sort(key=lambda x: (0 if x["sales_amount"] > 0 else 1, -x["sales_amount"], -x["stock_amount"], -x["stock_qty"]))
+    return {"items": out, "auto": 90}
+
+
+class BulkReq(BaseModel):
+    items: list[SaveReq]
+
+
+@router.post("/save_bulk")
+async def pending_save_bulk(req: BulkReq, request: Request, user: User = Depends(uploader)):
+    """Tanlangan takliflarni birdaniga saqlash. Har bir tovar alohida (xatosi qolganlariga ta'sir qilmaydi)."""
+    if not req.items:
+        raise HTTPException(400, "Hech narsa tanlanmagan")
+    if len(req.items) > 500:
+        raise HTTPException(400, "Bir martada 500 tadan ko'p emas")
+    pool = request.app.state.pool
+    saved, errs = 0, []
+    async with pool.acquire() as con:
+        for it in req.items:
+            try:
+                async with con.transaction():
+                    await _insert(con, it, user.id)
+                saved += 1
+            except HTTPException as e:
+                errs.append({"id": it.product_id, "err": e.detail})
+        res, mx = await _after_save(con, pool) if saved else ({"rows": 0, "amount": 0}, 0)
+    if saved:
+        await _fact(pool)
+    log.info("Kutayotgan tovarlar ommaviy qo'shildi: %s ta (%s xato) — user %s", saved, len(errs), user.id)
+    return {**_res(res, mx), "saved": saved, "errors": errs}
+
+
+class IgnoreReq(BaseModel):
+    cat: str
+    on: bool = True
+
+
+@router.post("/ignore")
+async def pending_ignore(req: IgnoreReq, request: Request, user: User = Depends(uploader)):
+    """Fayldagi kategoriyani kuzatilmaydigan qilish (on) yoki qaytarish. Botda bor kategoriyani yashirib bo'lmaydi."""
+    name = clean_text(req.cat)
+    key = name_key(name)
+    if not key:
+        raise HTTPException(400, "Kategoriya nomi bo'sh")
+    async with request.app.state.pool.acquire() as con:
+        if req.on:
+            known = {name_key(r[0]) for r in await con.fetch("SELECT name FROM categories")}
+            if key in known:
+                raise HTTPException(400, "Bu kategoriya botda bor — yashirib bo'lmaydi")
+            await con.execute("""INSERT INTO pending_ignore (cat_key, name, created_by) VALUES ($1, $2, $3)
+                                 ON CONFLICT (cat_key) DO UPDATE SET name = EXCLUDED.name""", key, name, user.id)
+        else:
+            await con.execute("DELETE FROM pending_ignore WHERE cat_key = $1", key)
+    log.info("Kutayotgan: kategoriya %s %s — user %s", name, "yashirildi" if req.on else "qaytarildi", user.id)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------

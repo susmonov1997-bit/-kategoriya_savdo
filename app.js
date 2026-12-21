@@ -1827,7 +1827,7 @@ async function sendMissing(btn, path) {
   catch (e) { btn.textContent = '❌ ' + e.message; btn.disabled = false; setTimeout(() => { btn.textContent = t; }, 4000); }
 }
 // ---------------------------------------------------------------- 📥 bo'limlari + ⏳ kutayotgan tovarlar (qo'lda to'ldirish)
-const PK = {sec: 'u', kind: 'id', kir: null, bind: null, grp: null, last: null, list: null, lim: 30, form: null, f: null, cat: {}, res: null, busy: false};
+const PK = {sec: 'u', kind: 'id', kir: null, bind: null, grp: null, last: null, list: null, lim: 30, form: null, f: null, cat: {}, res: null, busy: false, sg: null, ck: new Set(), tab: null};
 function upSec(k) {
   PK.sec = k;
   $('upSeg').querySelectorAll('[data-u]').forEach(b => b.setAttribute('aria-pressed', b.dataset.u === k));
@@ -1875,23 +1875,98 @@ function pkRenderIds() {
   const money2 = x => [x.sales_amount ? `savdo <b>${money(x.sales_amount)}</b>` : '', x.stock_amount ? `qoldiq <b>${money(x.stock_amount)}</b>` : (x.stock_qty ? `qoldiq <b>${nf0.format(Math.round(x.stock_qty))} dona</b>` : ''),
     x.mx ? `matritsada ${x.mx}` : ''].filter(Boolean).join(' · ');
   if (!g) {
+    const ign = (L.ignored || []);
     host.innerHTML = res + `<div class="sh"><h2>⏳ Kutayotgan tovarlar <span class="hint">${L.items.length}</span></h2><span class="hint">${G.length} kategoriya</span></div>
-      <div class="hint pkh">Kategoriyani tanlang — ichida tovarlarni birma-bir to'ldirasiz. Saqlangan tovarning savdo, qoldiq va matritsasi darhol ulanadi${L.branches ? ` · noma'lum filiallar (${L.branches}) — botda /yangi` : ''}</div>
-      <div class="pkl">${G.map(x => `<button class="pkr pkcat" data-g="${esc(x.key)}"><div><b>${esc(x.key === '—' ? 'Kategoriyasi ko\'rsatilmagan' : x.key)} <span class="pkn">${x.n}</span></b>
-          <span class="m">${money2(x)}</span>${x.known || x.key === '—' ? '' : `<span class="pkc x">botda bunday kategoriya yo'q — formada tanlaysiz</span>`}</div><span class="pkar">›</span></button>`).join('')}</div>`;
-    host.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { PK.grp = b.dataset.g; PK.lim = 30; PK.res = null; pkRenderList(); window.scrollTo(0, 0); });
+      <div class="hint pkh">Kategoriyani tanlang — ichida o'xshash tovardan tayyor takliflarni birdaniga tasdiqlaysiz yoki birma-bir to'ldirasiz${L.branches ? ` · noma'lum filiallar (${L.branches}) — botda /yangi` : ''}</div>
+      <div class="pkl">${G.map(x => { const ns = x.items.filter(i => i.sug).length, own = !x.known && x.key !== '—';
+        return `<div class="pkr pkcat" data-g="${esc(x.key)}" role="button"><div><b>${esc(x.key === '—' ? 'Kategoriyasi ko\'rsatilmagan' : x.key)} <span class="pkn">${x.n}</span></b>
+          <span class="m">${money2(x)}${ns ? ` · ✅ ${ns} tasiga tayyor taklif` : ''}</span>${own ? `<span class="pkc x">botda bunday kategoriya yo'q</span>` : ''}</div>
+          ${own ? `<button class="pkig" data-ig="${esc(x.key)}">🙈 Kuzatilmaydi</button>` : '<span class="pkar">›</span>'}</div>`; }).join('')}</div>
+      ${ign.length ? `<details class="pkigl"${PK.igOpen ? ' open' : ''}><summary>🙈 Kuzatilmaydigan kategoriyalar (${ign.length})</summary>
+        <div class="hint">Bu kategoriyalar SKU'lari ro'yxatda va Excel'da so'ralmaydi; savdosi saqlanib turadi.</div>
+        ${ign.map(x => `<div class="pkigr"><span><b>${esc(x.category)}</b> <span class="hint">${x.n ? `${x.n} SKU${x.amount ? ' · ' + money(x.amount) : ''}` : 'hozir SKU yo\'q'}</span></span>
+          <button class="lnk" data-unig="${esc(x.category)}">Qaytarish</button></div>`).join('')}</details>` : ''}
+      <div class="hint">«🙈 Kuzatilmaydi» — botda bunday kategoriya yo'q bo'lsa chiqadi: shu kategoriya SKU'lari ro'yxatdan chiqadi va keyingi fayllarda ham so'ralmaydi.</div>`;
+    host.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { PK.grp = b.dataset.g; PK.lim = 30; PK.res = null; PK.tab = null; PK.sg = null; pkRenderList(); window.scrollTo(0, 0); });
+    host.querySelectorAll('[data-ig]').forEach(b => b.onclick = e => { e.stopPropagation(); pkIgnore(b.dataset.ig, true); });
+    host.querySelectorAll('[data-unig]').forEach(b => b.onclick = () => pkIgnore(b.dataset.unig, false));
+    const dl = host.querySelector('.pkigl'); if (dl) dl.ontoggle = () => { PK.igOpen = dl.open; };
     return;
   }
   const items = g.items.slice().sort(pkOrd);
-  host.innerHTML = `<button class="tchip back" id="pkGback">‹ Kategoriyalar</button>` + res + `<div class="sh" style="margin-top:8px"><h2>${esc(g.key === '—' ? 'Kategoriyasi ko\'rsatilmagan' : g.key)} <span class="hint">${g.n}</span></h2><span class="hint">savdo, keyin qoldiq summasi</span></div>
-    <div class="hint pkh">${money2(g)}</div>
-    <div class="pkl">${items.slice(0, PK.lim).map(x => `<div class="pkr"><div><b>${esc(x.name || '—')}</b>
+  if (!PK.sg || PK.sg.key !== g.key) pkSugLoad(g.key);
+  const SG = PK.sg && PK.sg.key === g.key && PK.sg.items ? PK.sg : null, live = new Set(items.map(i => i.id));
+  const sitems = SG ? SG.items.filter(i => i.sug && live.has(i.id)) : [], sids = new Set(sitems.map(i => i.id));
+  const tab = sitems.length ? (PK.tab || 's') : 'n';
+  const head = `<button class="tchip back" id="pkGback">‹ Kategoriyalar</button>` + res + `<div class="sh" style="margin-top:8px"><h2>${esc(g.key === '—' ? 'Kategoriyasi ko\'rsatilmagan' : g.key)} <span class="hint">${g.n}</span></h2><span class="hint">savdo bo'yicha</span></div>`
+    + (sitems.length ? `<div class="seg mini pksub"><button data-tab="s" aria-pressed="${tab === 's'}">✅ Taklif bor ${sitems.length}</button><button data-tab="n" aria-pressed="${tab === 'n'}">Taklifsiz ${items.length - sitems.length}</button></div>` : '')
+    + (!SG ? `<div class="hint pkh">Takliflar hisoblanmoqda…</div>` : '');
+  if (tab === 's') {
+    const ck = PK.ck, nck = sitems.filter(i => ck.has(i.id)).length, nauto = sitems.filter(i => i.sug.auto).length;
+    const allAuto = nauto && sitems.filter(i => i.sug.auto).every(i => ck.has(i.id));
+    host.innerHTML = head + `<div class="pkbh"><span class="hint">O'xshash tovardan: kategoriya, brend, status, xususiyatlar</span>
+        ${nauto ? `<button class="lnk" id="pkAuto">${allAuto ? '☐ belgilarni olish' : `☑ ≥ ${SG.auto}% hammasi`}</button>` : ''}</div>
+      <div class="pkbl">${sitems.slice(0, PK.lim).map(x => { const s = x.sug, on = ck.has(x.id), sc = s.score >= SG.auto ? 'g' : 'y';
+        return `<div class="pkbr" data-bo="${x.id}"><button class="pkck${on ? ' on' : ''}" data-ck="${x.id}" aria-pressed="${on}">${on ? '✓' : ''}</button>
+          <div class="pkbx"><b>${esc(x.name || '—')}</b><span class="m">ID ${x.id}${x.sales_amount ? ' · savdo ' + money(x.sales_amount) : x.stock_qty ? ` · qoldiq ${nf0.format(Math.round(x.stock_qty))} dona` : ''}</span>
+          <div class="pkbs"><div>← <b>${esc(s.sug.name)}</b> <span class="pksc ${sc}">${s.score}%</span>${s.warn ? ` · <span class="wr">${esc(s.warn)}</span>` : ''}</div>
+            <span class="m">${[s.brand ? esc(s.brand) : '<span class="wr">brend yo\'q</span>', ...s.vals.map(v => v[1] ? `<b>${esc(v[0])}</b> (nomdan)` : esc(v[0]))].join(' · ')}</span></div></div></div>`; }).join('')}</div>
+      ${sitems.length > PK.lim ? `<button class="more" id="pkMore">Yana ${sitems.length - PK.lim} ta ▾</button>` : ''}
+      <div class="hint pkh">Qatorni bossangiz — oddiy forma (tuzatib saqlash). Nomdagi raqamlar (diagonal, BTU, kg, litr) taklifdagidan farq qilsa — ogohlantirish va nomdagisi olinadi; belgi avtomatik qo'yilmaydi.</div>
+      <div id="pkErr"></div>
+      <div class="pkbar"><button class="btn" id="pkClr"${nck ? '' : ' disabled'}>Tozalash</button><button class="btn primary" id="pkBulk"${nck && !PK.busy ? '' : ' disabled'}>${PK.busy ? 'Saqlanmoqda…' : `✓ Tanlangan ${nck} tasini saqlash`}</button></div>`;
+    host.querySelectorAll('[data-ck]').forEach(b => b.onclick = e => { e.stopPropagation(); const id = +b.dataset.ck; ck.has(id) ? ck.delete(id) : ck.add(id); pkRenderList(); });
+    host.querySelectorAll('[data-bo]').forEach(b => b.onclick = () => pkOpen(+b.dataset.bo));
+    const au = $('pkAuto'); if (au) au.onclick = () => { sitems.filter(i => i.sug.auto).forEach(i => allAuto ? ck.delete(i.id) : ck.add(i.id)); pkRenderList(); };
+    $('pkClr').onclick = () => { ck.clear(); pkRenderList(); };
+    $('pkBulk').onclick = () => pkBulkSave(sitems.filter(i => ck.has(i.id)));
+  } else {
+    const rest = items.filter(i => !sids.has(i.id));
+    host.innerHTML = head + `<div class="hint pkh">${money2(g)}</div>
+    <div class="pkl">${rest.slice(0, PK.lim).map(x => `<div class="pkr"><div><b>${esc(x.name || '—')}</b>
         <span class="m">ID ${x.id}${x.brand ? ` · ${esc(x.brand)}` : ''}</span><div>${pkChips(x)}</div></div>
         <button class="pkgo" data-pk="${x.id}">To'ldirish</button></div>`).join('')}
-    ${items.length > PK.lim ? `<button class="more" id="pkMore">Yana ${items.length - PK.lim} ta ▾</button>` : ''}</div>`;
+    ${rest.length > PK.lim ? `<button class="more" id="pkMore">Yana ${rest.length - PK.lim} ta ▾</button>` : ''}</div>`;
+    host.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => pkOpen(+b.dataset.pk));
+  }
   $('pkGback').onclick = () => { PK.grp = null; PK.res = null; pkRenderList(); window.scrollTo(0, 0); };
-  host.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => pkOpen(+b.dataset.pk));
+  host.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { PK.tab = b.dataset.tab; PK.lim = 30; pkRenderList(); });
   const mo = $('pkMore'); if (mo) mo.onclick = () => { PK.lim += 30; pkRenderList(); };
+}
+// takliflar (eng o'xshash tovardan) — kategoriyaga kirganda bir marta; ≥ 90% va ziddiyatsizlar belgilanadi
+async function pkSugLoad(key) {
+  PK.sg = {key, items: null}; PK.ck = new Set();
+  try {
+    const r = await api(`pending/suggest?cat=${encodeURIComponent(key)}`);
+    if (!PK.sg || PK.sg.key !== key) return;
+    PK.sg = {key, items: r.items, auto: r.auto};
+    r.items.forEach(i => { if (i.sug && i.sug.auto) PK.ck.add(i.id); });
+  } catch (e) { if (PK.sg && PK.sg.key === key) PK.sg = {key, items: [], auto: 90}; }
+  if (PK.sec === 'k' && !PK.form && !PK.bind && PK.grp === key) pkRenderList();
+}
+async function pkBulkSave(sel) {
+  if (!sel.length || PK.busy) return;
+  const bad = sel.filter(i => !i.sug.brand);
+  if (bad.length) { $('pkErr').innerHTML = `<div class="errbox">${bad.length} ta tovarda brend yo'q — ularni oching va brendni yozing</div>`; return; }
+  PK.busy = true; pkRenderList();
+  try {
+    const r = await api('pending/save_bulk', {items: sel.map(i => ({product_id: i.id, name: i.name, category_id: i.sug.category_id, brand: i.sug.brand,
+                                                                     status: i.sug.status || null, attrs: i.sug.attrs}))});
+    const parts = [r.sales_rows ? `savdo ${nf0.format(r.sales_rows)} qator (${money(r.sales_amount)})` : '',
+                   r.stock_rows ? `qoldiq ${nf0.format(Math.round(r.stock_qty))} dona` : '', r.rec_rows ? `kirim ${nf0.format(Math.round(r.rec_qty))} dona` : '', r.mx_rows ? `matritsa ${nf0.format(r.mx_rows)} qator` : ''].filter(Boolean);
+    PK.res = `<b>✅ Saqlandi: ${nf0.format(r.saved)} ta tovar</b><div class="hint">${parts.length ? 'Ulandi: ' + parts.join(' · ') : ''}${r.errors.length ? `<br>⚠ ${r.errors.length} tasi saqlanmadi: ${r.errors.slice(0, 3).map(e => `${e.id} — ${esc(e.err)}`).join('; ')}` : ''}</div>`;
+    NEED_REFRESH = true;
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } catch (e) {}
+    const done = new Set(sel.map(i => i.id).filter(id => !r.errors.some(e => e.id === id)));
+    PK.list.items = PK.list.items.filter(i => !done.has(i.id)); done.forEach(id => PK.ck.delete(id));
+    PK.busy = false; pkRenderList(); window.scrollTo(0, 0); pkLoad();
+  } catch (e) { PK.busy = false; pkRenderList(); $('pkErr').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+}
+async function pkIgnore(cat, on) {
+  try { await api('pending/ignore', {cat, on}); } catch (e) { PK.res = `<span class="wr">${esc(e.message)}</span>`; pkRenderList(); return; }
+  PK.res = on ? `🙈 <b>${esc(cat)}</b> kuzatilmaydi — pastdagi ro'yxatdan qaytarish mumkin` : `↩ <b>${esc(cat)}</b> qaytarildi`;
+  if (on) PK.list.items = PK.list.items.filter(i => pkKey(i) !== cat);
+  pkRenderList(); pkLoad();
 }
 // --- kirim faylida nomi topilmagan tovarlar: bog'lash ---
 function pkSubSeg() {

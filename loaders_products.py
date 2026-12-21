@@ -159,7 +159,9 @@ def parse_products(data: bytes) -> ProductsParseResult:
     if missing:
         raise LoaderError("Majburiy ustun(lar) yo'q: " + ", ".join(missing))
 
-    attr_cols = [c for c in df.columns if c not in META_COLS and not str(c).lower().startswith("unnamed")]
+    # «⚑ …» — kutayotganlar Excel'idagi ma'lumot ustunlari (taklif, %) — xususiyat emas
+    attr_cols = [c for c in df.columns if c not in META_COLS and not str(c).lower().startswith("unnamed")
+                 and not str(c).startswith("⚑")]
     if not attr_cols:
         raise LoaderError("Xususiyat ustunlari topilmadi — majburiy ustunlardan keyin xususiyat ustunlari "
                           "bo'lishi kerak (masalan: Turi, Balandlik (sm), Rang)")
