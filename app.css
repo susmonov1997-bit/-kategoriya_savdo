@@ -1085,3 +1085,4 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .pkbar .btn{flex:1}.pkbar .primary{flex:1.8}
 .pkbar .btn{white-space:nowrap;font-size:14px}.pkbar .btn:disabled{opacity:.5}
 .sh+.pksub{margin-top:4px}
+.pkthr{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}.pkthr .pkn{margin-left:2px}

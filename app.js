@@ -1902,10 +1902,13 @@ function pkRenderIds() {
     + (sitems.length ? `<div class="seg mini pksub"><button data-tab="s" aria-pressed="${tab === 's'}">✅ Taklif bor ${sitems.length}</button><button data-tab="n" aria-pressed="${tab === 'n'}">Taklifsiz ${items.length - sitems.length}</button></div>` : '')
     + (!SG ? `<div class="hint pkh">Takliflar hisoblanmoqda…</div>` : '');
   if (tab === 's') {
-    const ck = PK.ck, nck = sitems.filter(i => ck.has(i.id)).length, nauto = sitems.filter(i => i.sug.auto).length;
-    const allAuto = nauto && sitems.filter(i => i.sug.auto).every(i => ck.has(i.id));
+    const ck = PK.ck, nck = sitems.filter(i => ck.has(i.id)).length;
+    // tezkor belgilash: ≥ 90% (ziddiyatsiz) va ≥ 80% (nomdan tuzatilgan raqam bilan ham; «nomga mos emas» — yo'q)
+    const thr = [[SG.auto, i => i.sug.auto], [80, i => i.sug.score >= 80 && !(i.sug.warn || '').includes('mos emas')]]
+      .map(([t, f]) => { const xs = sitems.filter(f); return {t, xs, all: xs.length && xs.every(i => ck.has(i.id))}; })
+      .filter((x, k, a) => x.xs.length && (k === 0 || x.xs.length !== a[0].xs.length));
     host.innerHTML = head + `<div class="pkbh"><span class="hint">O'xshash tovardan: kategoriya, brend, status, xususiyatlar</span>
-        ${nauto ? `<button class="lnk" id="pkAuto">${allAuto ? '☐ belgilarni olish' : `☑ ≥ ${SG.auto}% hammasi`}</button>` : ''}</div>
+        <span class="pkthr">${thr.map((x, k) => `<button class="lnk" data-thr="${k}">${x.all ? `☐ ≥ ${x.t}% olish` : `☑ ≥ ${x.t}% hammasi`} <span class="pkn">${x.xs.length}</span></button>`).join('')}</span></div>
       <div class="pkbl">${sitems.slice(0, PK.lim).map(x => { const s = x.sug, on = ck.has(x.id), sc = s.score >= SG.auto ? 'g' : 'y';
         return `<div class="pkbr" data-bo="${x.id}"><button class="pkck${on ? ' on' : ''}" data-ck="${x.id}" aria-pressed="${on}">${on ? '✓' : ''}</button>
           <div class="pkbx"><b>${esc(x.name || '—')}</b><span class="m">ID ${x.id}${x.sales_amount ? ' · savdo ' + money(x.sales_amount) : x.stock_qty ? ` · qoldiq ${nf0.format(Math.round(x.stock_qty))} dona` : ''}</span>
@@ -1917,7 +1920,7 @@ function pkRenderIds() {
       <div class="pkbar"><button class="btn" id="pkClr"${nck ? '' : ' disabled'}>Tozalash</button><button class="btn primary" id="pkBulk"${nck && !PK.busy ? '' : ' disabled'}>${PK.busy ? 'Saqlanmoqda…' : `✓ Tanlangan ${nck} tasini saqlash`}</button></div>`;
     host.querySelectorAll('[data-ck]').forEach(b => b.onclick = e => { e.stopPropagation(); const id = +b.dataset.ck; ck.has(id) ? ck.delete(id) : ck.add(id); pkRenderList(); });
     host.querySelectorAll('[data-bo]').forEach(b => b.onclick = () => pkOpen(+b.dataset.bo));
-    const au = $('pkAuto'); if (au) au.onclick = () => { sitems.filter(i => i.sug.auto).forEach(i => allAuto ? ck.delete(i.id) : ck.add(i.id)); pkRenderList(); };
+    host.querySelectorAll('[data-thr]').forEach(b => b.onclick = () => { const x = thr[+b.dataset.thr]; x.xs.forEach(i => x.all ? ck.delete(i.id) : ck.add(i.id)); pkRenderList(); });
     $('pkClr').onclick = () => { ck.clear(); pkRenderList(); };
     $('pkBulk').onclick = () => pkBulkSave(sitems.filter(i => ck.has(i.id)));
   } else {
