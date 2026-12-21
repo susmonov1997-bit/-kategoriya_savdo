@@ -284,3 +284,28 @@ async def suggest(con, skus: list[dict]) -> dict[int, dict]:
             "auto": score >= AUTO and not warn,
         }
     return out
+
+
+async def name_values(con, name: str, cid: int, src: int | None = None) -> dict:
+    """Qo'lda to'ldirish formasi uchun: tovar nomidan olinadigan qiymatlar shu kategoriyada.
+
+    {"attrs": {slot: qiymat}, "brand": nomdagi brend | None}. src — formada tanlangan o'xshash tovar: uning nomidagi
+    raqamlar bilan solishtirib (A65LU8500 → A85LU9500) almashtiriladigan qiymatlar ham qo'shiladi."""
+    rows = await con.fetch("SELECT product_id, name, category_id, brand, status, attrs FROM products WHERE category_id = $1",
+                           cid)
+    meta = await con.fetch("""SELECT slot, data_type, name, unit FROM category_attributes WHERE category_id = $1
+                              ORDER BY sort_order, slot""", cid)
+    slots = [r["slot"] for r in meta]
+    types = {(cid, r["slot"]): r["data_type"] for r in meta}
+    anames = {(cid, r["slot"]): r["name"] for r in meta}
+    ex = _exact(name, _learn(rows, slots, {r["slot"]: r["unit"] for r in meta}))
+    attrs = {sl: (int(v) if v == int(v) else v) for sl, v in ex.items()}
+    if src:
+        c = next((r for r in rows if r["product_id"] == src), None) or await con.fetchrow(
+            "SELECT product_id, name, category_id, brand, status, attrs FROM products WHERE product_id = $1", src)
+        if c and c["category_id"] == cid:
+            a, _w, fixed, _m = _check(c, _nums(name), cid, types, anames, ex)
+            attrs.update({sl: a[sl] for sl in fixed})
+    bidx, bspan = _brand_index(await con.fetch(
+        "SELECT brand, count(*) n FROM products WHERE brand IS NOT NULL GROUP BY 1"))
+    return {"attrs": {str(k): v for k, v in attrs.items()}, "brand": _brand_in_name(name, bidx, bspan)}

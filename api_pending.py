@@ -115,6 +115,14 @@ async def pending_item(pid: int, request: Request, kirim: str | None = None, use
                         for sc, r in sim[:3]]}
 
 
+@router.get("/nameval")
+async def pending_nameval(name: str, cat: int, request: Request, src: int | None = None, user: User = Depends(uploader)):
+    """Formada: tovar nomidan olinadigan xususiyatlar (diagonal, litr, BTU…) va brend — tavsiya sifatida."""
+    from pending_suggest import name_values
+    async with request.app.state.pool.acquire() as con:
+        return await name_values(con, name, cat, src)
+
+
 @router.get("/find")
 async def pending_find(q: str, request: Request, cat: int | None = None, user: User = Depends(uploader)):
     """O'xshash tovarni qo'lda qidirish (to'ldirish uchun): nom bo'lagi yoki Товар ИД. Ko'pi 12 ta.

@@ -2120,7 +2120,9 @@ async function pkOpen(id, keepRes, kirKey) {
     const last = PK.last && PK.last.grp === PK.grp ? PK.last : null;   // shu kategoriyada oldingi saqlangan tovar
     PK.f = {name: d.item.name || '', category_id: d.cat_id || (last && last.category_id) || null, brand: d.item.brand || '',
             status: (last && last.status) || '', attrs: {}};
+    PK.nv = null;
     await pkCat(PK.f.category_id);
+    await pkNv(PK.f.category_id);
   } catch (e) { PK.form = null; $('pkBody').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   pkRenderForm();
 }
@@ -2157,12 +2159,27 @@ function pkFindWire() {
 }
 async function pkCopy(s) {
   const f = PK.f;
-  f.category_id = s.category_id; f.brand = s.brand || f.brand; f.status = s.status || f.status;
+  f.category_id = s.category_id; f.status = s.status || f.status;
+  // brend: fayldagisi → tovar nomidagisi → o'xshash tovarniki
+  f.brand = (PK.form.item.brand || '').trim() || (PK.nv && PK.nv.brand) || s.brand || f.brand;
   await pkCat(s.category_id);
   f.attrs = {};
   for (const [k, v] of Object.entries(s.attrs || {})) if (/^a\d+$/.test(k) && v != null) f.attrs[+k.slice(1)] = String(v);
+  await pkNv(s.category_id, s.id);          // nomdan olinadigan asosiy xususiyatlar o'z holicha qoladi
   pkRenderForm();
 }
+// tovar nomidan olinadigan qiymatlar (diagonal, litr, BTU…) va brend — formaga tavsiya sifatida yoziladi
+async function pkNv(cid, src) {
+  const f = PK.f;
+  if (!cid || !f) return;
+  try {
+    const r = await api(`pending/nameval?name=${encodeURIComponent(f.name || PK.form.item.name || '')}&cat=${cid}${src ? '&src=' + src : ''}`);
+    PK.nv = {cid, attrs: r.attrs || {}, brand: r.brand || null};
+  } catch (e) { PK.nv = {cid, attrs: {}, brand: null}; return; }
+  for (const [k, v] of Object.entries(PK.nv.attrs)) f.attrs[+k] = String(v);
+  if (!f.brand.trim() && PK.nv.brand) f.brand = PK.nv.brand;
+}
+const pkFromName = (slot) => PK.nv && PK.nv.cid === PK.f.category_id && PK.nv.attrs[slot] != null && String(PK.nv.attrs[slot]) === String(PK.f.attrs[slot] ?? '');
 // Ro'yxatli maydon (datalist o'rniga): bosilganda — hamma variantlar (yozilgan qiymat o'chirilmasdan ham),
 // yozilsa — filtrlanadi; variant tanlansa qiymat almashadi. Yangi qiymatni yozish ham mumkin.
 function comboWire(root) {
@@ -2201,8 +2218,8 @@ function pkRenderForm() {
   const attrsHtml = !f.category_id ? `<div class="hint">Avval kategoriyani tanlang — xususiyatlar shundan keyin chiqadi</div>`
     : !C ? `<div class="empty">Yuklanmoqda…</div>`
     : !C.attrs.length ? `<div class="hint">Bu kategoriyada xususiyat yo'q</div>`
-    : `<div class="pkg2">${C.attrs.map(a => `<div class="pkf"><label>${esc(a.name)}${a.unit ? ', ' + esc(a.unit) : ''}</label>
-        <input class="pkin" data-a="${a.slot}" ${a.type === 'number' ? 'inputmode="decimal"' : ''} list="pkA${a.slot}" value="${esc(f.attrs[a.slot] ?? '')}" placeholder="${a.values.length ? 'tanlang' : ''}">
+    : `<div class="pkg2">${C.attrs.map(a => `<div class="pkf"><label>${esc(a.name)}${a.unit ? ', ' + esc(a.unit) : ''}${pkFromName(a.slot) ? ' <span class="pknm">nomdan</span>' : ''}</label>
+        <input class="pkin${pkFromName(a.slot) ? ' nm' : ''}" data-a="${a.slot}" ${a.type === 'number' ? 'inputmode="decimal"' : ''} list="pkA${a.slot}" value="${esc(f.attrs[a.slot] ?? '')}" placeholder="${a.values.length ? 'tanlang' : ''}">
         ${dl('pkA' + a.slot, a.values)}</div>`).join('')}</div>
       <div class="hint">Ro'yxatda — bazadagi mavjud qiymatlar; yangisini ham yozish mumkin</div>`;
   $('pkBody').innerHTML = `<button class="tchip back" id="pkBack">‹ ${esc(PK.grp == null ? 'Kutayotganlar' : (PK.grp === '—' ? "Kategoriyasi ko'rsatilmagan" : PK.grp))}</button>
@@ -2218,7 +2235,7 @@ function pkRenderForm() {
     <div class="pkg2">
       <div class="pkf"><label>Kategoriya *</label><select class="pkin" id="pkCat"><option value="">— tanlang —</option>
         ${Object.keys(grp).map(g => `<optgroup label="${esc(g)}">${grp[g].map(c => `<option value="${c.id}" ${c.id === f.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>
-      <div class="pkf"><label>Brend *</label><input class="pkin" id="pkBrand" list="pkBr" value="${esc(f.brand)}">${dl('pkBr', C ? C.brands : [])}</div>
+      <div class="pkf"><label>Brend *${PK.nv && PK.nv.brand && f.brand === PK.nv.brand && !(x.brand || '').trim() ? ' <span class="pknm">nomdan</span>' : ''}</label><input class="pkin" id="pkBrand" list="pkBr" value="${esc(f.brand)}">${dl('pkBr', C ? C.brands : [])}</div>
     </div>
     <div class="pkf"><label>Status</label><div class="pkst">${d.statuses.map(s => `<button class="${s === f.status ? 'on' : ''}" data-st="${esc(s)}">${esc(s)}</button>`).join('')}
       <input class="pkin sm" id="pkStatus" placeholder="boshqa" value="${d.statuses.includes(f.status) ? '' : esc(f.status)}"></div></div>
@@ -2234,7 +2251,7 @@ function pkRenderForm() {
   $('pkStatus').oninput = e => { f.status = e.target.value; document.querySelectorAll('.pkst [data-st]').forEach(b => b.classList.remove('on')); };
   document.querySelectorAll('.pkst [data-st]').forEach(b => b.onclick = () => { f.status = f.status === b.dataset.st ? '' : b.dataset.st; pkRenderForm(); });
   document.querySelectorAll('.pkin[data-a]').forEach(i => i.oninput = () => { f.attrs[+i.dataset.a] = i.value; });
-  $('pkCat').onchange = async e => { f.category_id = +e.target.value || null; f.attrs = {}; PK.fr = null; pkRenderForm(); if (f.category_id) await pkCat(f.category_id); await pkFindRun(); pkRenderForm(); };
+  $('pkCat').onchange = async e => { f.category_id = +e.target.value || null; f.attrs = {}; PK.fr = null; pkRenderForm(); if (f.category_id) { await pkCat(f.category_id); await pkNv(f.category_id); } await pkFindRun(); pkRenderForm(); };
   document.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => pkCopy(d.similar[+b.dataset.cp]));
   pkFindWire();
   $('pkSave').onclick = () => pkSave(false);
