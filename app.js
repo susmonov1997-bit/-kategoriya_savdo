@@ -1904,7 +1904,7 @@ function pkRenderIds() {
   if (tab === 's') {
     const ck = PK.ck, nck = sitems.filter(i => ck.has(i.id)).length;
     // tezkor belgilash: ≥ 90% (ziddiyatsiz) va ≥ 80% (nomdan tuzatilgan raqam bilan ham; «nomga mos emas» — yo'q)
-    const thr = [[SG.auto, i => i.sug.auto], [80, i => i.sug.score >= 80 && !(i.sug.warn || '').includes('mos emas')]]
+    const thr = [[SG.auto, i => i.sug.auto], [80, i => i.sug.score >= 80 && !/mos emas|brend nomda/.test(i.sug.warn || '')]]
       .map(([t, f]) => { const xs = sitems.filter(f); return {t, xs, all: xs.length && xs.every(i => ck.has(i.id))}; })
       .filter((x, k, a) => x.xs.length && (k === 0 || x.xs.length !== a[0].xs.length));
     host.innerHTML = head + `<div class="pkbh"><span class="hint">O'xshash tovardan: kategoriya, brend, status, xususiyatlar</span>
@@ -1913,7 +1913,7 @@ function pkRenderIds() {
         return `<div class="pkbr" data-bo="${x.id}"><button class="pkck${on ? ' on' : ''}" data-ck="${x.id}" aria-pressed="${on}">${on ? '✓' : ''}</button>
           <div class="pkbx"><b>${esc(x.name || '—')}</b><span class="m">ID ${x.id}${x.sales_amount ? ' · savdo ' + money(x.sales_amount) : x.stock_qty ? ` · qoldiq ${nf0.format(Math.round(x.stock_qty))} dona` : ''}</span>
           <div class="pkbs"><div>← <b>${esc(s.sug.name)}</b> <span class="pksc ${sc}">${s.score}%</span>${s.warn ? ` · <span class="wr">${esc(s.warn)}</span>` : ''}</div>
-            <span class="m">${[s.brand ? esc(s.brand) : '<span class="wr">brend yo\'q</span>', ...s.vals.map(v => v[1] ? `<b>${esc(v[0])}</b> (nomdan)` : esc(v[0]))].join(' · ')}</span></div></div></div>`; }).join('')}</div>
+            <span class="m">${[s.brand ? (s.bn ? `<b>${esc(s.brand)}</b> (nomdan)` : esc(s.brand)) : '<span class="wr">brend yo\'q</span>', ...s.vals.map(v => v[1] ? `<b>${esc(v[0])}</b> (nomdan)` : esc(v[0]))].join(' · ')}</span></div></div></div>`; }).join('')}</div>
       ${sitems.length > PK.lim ? `<button class="more" id="pkMore">Yana ${sitems.length - PK.lim} ta ▾</button>` : ''}
       <div class="hint pkh">Qatorni bossangiz — oddiy forma (tuzatib saqlash). Nomdagi raqamlar (diagonal, BTU, kg, litr) taklifdagidan farq qilsa — ogohlantirish va nomdagisi olinadi; belgi avtomatik qo'yilmaydi.</div>
       <div id="pkErr"></div>
