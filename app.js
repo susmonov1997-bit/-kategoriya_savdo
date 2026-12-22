@@ -3716,10 +3716,11 @@ async function stockSearch() {
       ${open ? `<div class="r sub"><span class="a"><span class="h">Omborlar: ${whl || "yo'q"}</span>
         <span class="h">Filiallar (${x.nb} tasida bor${x.oos ? `, ${x.oos} tasida 0` : ''}): ${top || '—'}${x.nb > 6 ? ' …' : ''}</span>
         <span class="h">Savdo ${nf1.format(x.sd || 0)} dona/kun · filiallarda ${nf0.format(x.br)} · omborlarda ${nf0.format(x.wh)}</span>
-        <span class="qbtn2"><button data-sb="${x.pid}">Filiallar ro'yxati ›</button><button data-sh="${x.pid}">Dinamika ›</button></span></span></div>` : ''}`;
+        <span class="qbtn2"><button data-sk="${x.pid}">💵 Kirim narxi ›</button><button data-sb="${x.pid}">Filiallar ro'yxati ›</button><button data-sh="${x.pid}">Dinamika ›</button></span></span></div>` : ''}`;
   }).join('')}${zBtn}</div><p class="foot">Qidiruv — tanlangan kategoriya va filtr ichida; model nomining bir qismi yoki tovar ID. Qoldig'i bor (filial yoki omborda) tovarlar ko'rsatiladi${r.zero ? ", qoldig'i yo'qlari — pastdagi tugma bilan" : ''}.</p>`;
   zWire();
   box.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { const k = +b.dataset.sp; QS.srOpen = QS.srOpen === k ? null : k; stockSearch(); });
+  box.querySelectorAll('[data-sk]').forEach(b => b.onclick = () => qCard(+b.dataset.sk));
   box.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => {
     const x = r.items.find(i => i.pid === +b.dataset.sb);
     openSheetBox(esc(x.name), `<div class="qact">${x.branches.map(br => `<div class="r"><span class="a"><b>${esc(br.name)}</b><span class="h">${esc(br.region || '')} · ${esc(shortW(br.wh))} · ${nf1.format(br.sd || 0)} dona/kun</span></span>
