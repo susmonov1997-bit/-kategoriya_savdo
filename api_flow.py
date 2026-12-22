@@ -124,7 +124,17 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11""", *q.params)
                                 WHERE product_id IS NULL
                                   AND COALESCE(acc_month, date_trunc('month', doc_date)::date) BETWEEN $1 AND $2""",
                                 MA, MB)
+    # fayl bo'yicha jami (hisob oyi) va ekranda ko'rinmaydigan qismlar: spravochnikda yo'q Товар ИД, filtrdan tashqari
+    PA, PB = q.p(MA), q.p(MB)
+    tot = await con.fetchrow(f"""WITH {w_}
+SELECT coalesce(sum(s.value_usd), 0)::float8 usd,
+       coalesce(sum(s.value_usd) FILTER (WHERE s.product_id IS NOT NULL AND p.product_id IS NULL), 0)::float8 ns,
+       count(DISTINCT s.product_id) FILTER (WHERE s.product_id IS NOT NULL AND p.product_id IS NULL) ns_n,
+       coalesce(sum(s.qty) FILTER (WHERE s.product_id IS NOT NULL AND p.product_id IS NULL), 0)::float8 ns_q
+FROM sup_ship s LEFT JOIN products p ON p.product_id = s.product_id
+WHERE COALESCE(s.acc_month, date_trunc('month', s.doc_date)::date) BETWEEN {PA}::date AND {PB}::date AND {P0}::date IS NOT NULL {cond}""", *q.params)
     out = {"has": bool(await con.fetchval("SELECT 1 FROM sup_ship LIMIT 1")),
+           "file": {"usd": tot["usd"], "ns": tot["ns"], "ns_n": tot["ns_n"], "ns_q": tot["ns_q"]},
            "last": await con.fetchval("SELECT max(doc_date) FROM sup_ship"),
            "kirim_last": await con.fetchval("SELECT max(rec_date) FROM wh_receipts"),
            "from": A, "to": B, "acc": [MA, MB], "today": today, "docs": len(docs),

@@ -2687,6 +2687,17 @@ const shCap = s => (s ? s[0].toUpperCase() + s.slice(1) : '—');
 function shKp(cards) {
   return `<div class="tmkp">${cards.map(([l, v, s, bad]) => `<div class="c"><span class="${bad ? 'bad' : ''}">${l}</span><b class="${bad ? 'bad' : ''}">${v}</b><span>${s}</span></div>`).join('')}</div>`;
 }
+// fayldagi jami bilan solishtirish: ekranda ko'rinmagan qismlar ($)
+function flRecon(d, T) {
+  const F = d.file; if (!F || !F.usd) return '';
+  const z = T.k[1] + T.y[1] + T.c[1] + T.f[1], ub = (d.unbound && d.unbound.usd) || 0, oth = F.usd - z - F.ns - ub;
+  if (F.usd - z < 1) return '';
+  const parts = [F.ns > 0.5 ? `spravochnikda yo'q <b>${nf0.format(F.ns_n)} SKU</b> — ${usd(F.ns)}` : '',
+                 ub > 0.5 ? `Artel kodi bog'lanmagan — ${usd(ub)}` : '',
+                 oth > 0.5 ? `filtrdan tashqari (boshqa kategoriya / brend) — ${usd(oth)}` : ''].filter(Boolean);
+  return `<div class="card flrec"><span class="h">Faylda jami (hisob oyi): <b>${usd(F.usd)}</b> · yuqorida ${usd(z)}</span>
+    <div class="hint">Ko'rinmadi: ${parts.join(' · ')}${F.ns > 0.5 && META.can_upload ? ". Spravochnikka qo'shilsa — shu yerda chiqadi" : ''}</div></div>`;
+}
 function shUnb(d) {
   return d.unbound && d.unbound.n ? `<button class="card shunb" id="shUnb">⏳ <b>${d.unbound.n} ta Artel kodi bog'lanmagan</b> (${usd(d.unbound.usd)}) — hisobga kirmadi. ${META.can_upload ? 'Bog\'lash ›' : ''}</button>` : '';
 }
@@ -2876,7 +2887,7 @@ async function tmOqim(host) {
       + (op ? `<div class="tmsub">${ss.slice(0, lim).map(s => sku(s, k)).join('')}${ss.length > lim ? `<button class="more" data-fo="${esc(k + '|all')}">yana ${ss.length - lim} ta SKU</button>` : ''}</div>` : ''); }).join('');
   host.innerHTML = `${tmSeg()}
     <div class="hint">${esc(d.sup || "Ta'minotchi")} jo'natma fayli ${dm(d.last)} gacha${d.kirim_last ? `, kirim ${dm(d.kirim_last)} gacha` : ''} · davr — hisob oyi: botga yuklangan Artel fayli oyi (noyabrda ochilgan, lekin dekabr faylida kelgan zakaz — dekabrda)</div>
-    ${card}${shUnb(d)}
+    ${card}${flRecon(d, T)}${shUnb(d)}
     <div class="flhd"><span class="gsw" id="flG">${[['cat', 'Kategoriya'], ['wh', 'Ombor'], ['brand', 'Brend']].map(([k, l]) => `<button data-g="${k}" aria-pressed="${FL.g === k}">${l}</button>`).join('')}</span>
       <span class="gsw" id="flU">${[['usd', '$'], ['qty', 'dona']].map(([k, l]) => `<button data-u="${k}" aria-pressed="${FL.u === k}">${l}</button>`).join('')}</span></div>
     ${G.size ? `<div class="ablock fltb"><div class="fltr h"><span class="a">${{cat: 'Kategoriya', wh: 'Ombor', brand: 'Brend'}[FL.g]}</span><span>Zakaz</span><span>Kirim</span><span>Yo'lda</span><span>Chiqmadi</span></div>${rows}</div>`

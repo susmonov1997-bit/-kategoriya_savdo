@@ -1089,3 +1089,4 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .pknm{font:600 10.5px var(--font);color:var(--good);background:var(--good-soft);border-radius:999px;padding:1px 6px;margin-left:3px}
 .pkin.nm{border-color:color-mix(in srgb,var(--good) 55%,var(--line))}
 .pkbs .m2{color:var(--muted)}
+.flrec{margin-top:8px;font-size:13px}.flrec .hint{margin-top:3px}
