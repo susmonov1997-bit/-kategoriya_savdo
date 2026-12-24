@@ -26,6 +26,7 @@ from loaders_common import LoaderError, release_memory
 from loaders_dispatch import load_any, load_any_ex
 import bot_stock
 import bot_matrix
+import bot_elon
 from bot_stock import prompt_new
 from stock_notify import schedule_summary
 from notify import broadcast_upload, get_setting, is_muted, period_text, send_users_update, set_setting
@@ -100,6 +101,7 @@ async def start(m: Message, pool: asyncpg.Pool) -> None:
             text += "\n/xabar — yuklashdan keyingi xabarlarni o'chirish/yoqish"
             text += "\n/yangi — yangi filial va ombor bo'limlarini to'ldirish"
             text += "\n/matritsa — matritsani Google Sheet'dan hozir o'qish"
+            text += "\n/elon — foydalanuvchilarga e'lon yuborish (avval ko'rinish, keyin tasdiq)"
         await m.answer(text, reply_markup=_app_kb())
         return
     if acc.status == "pending":
@@ -571,6 +573,7 @@ async def run_bot(pool: asyncpg.Pool) -> None:
     global _DP
     if _DP is None:                  # router faqat bir marta ulanadi (qayta urinishlarda ham)
         _DP = Dispatcher()
+        _DP.include_router(bot_elon.router)
         _DP.include_router(router)
         _DP.include_router(bot_stock.router)
         _DP.include_router(bot_matrix.router)
