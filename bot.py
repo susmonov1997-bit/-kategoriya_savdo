@@ -27,6 +27,7 @@ from loaders_dispatch import load_any, load_any_ex
 import bot_stock
 import bot_matrix
 import bot_elon
+import bot_commands
 from bot_stock import prompt_new
 from stock_notify import schedule_summary
 from notify import broadcast_upload, get_setting, is_muted, period_text, send_users_update, set_setting
@@ -92,7 +93,8 @@ async def start(m: Message, pool: asyncpg.Pool) -> None:
             text += WELCOME_UPLOAD
             text += "\n/kutayotgan — spravochnikda yo'qligi uchun kutayotgan barcha savdo (Excel)"
             text += "\n/spravochnik — bazadagi umumiy tovar spravochnigi (Excel)"
-        text += "\n\n/status — bazadagi ma'lumotlar holati\n/attrs — kategoriyalar va xususiyatlar"
+        text += "\n\n/yordam — barcha buyruqlar (yoki xabar maydonida «/» yozing)"
+        text += "\n/status — bazadagi ma'lumotlar holati\n/attrs — kategoriyalar va xususiyatlar"
         text += "\n/kurs — dollar kursi (front marja uchun)"
         text += "\n/qoldiq ART-12 — tovar qayerda qancha bor"
         text += "\n/shablon — kategoriya bo'yicha qoldiq shabloni (Excel)"
@@ -176,6 +178,7 @@ async def access_decide(c: CallbackQuery, bot: Bot, pool: asyncpg.Pool) -> None:
         """UPDATE users SET status=$2, role=COALESCE($3, role), decided_at=now(), decided_by=$4
            WHERE tg_id=$1 RETURNING *""", tg_id, "approved" if approve else "rejected", role, c.from_user.id)
     invalidate(tg_id)
+    await bot_commands.set_for(bot, tg_id, role if approve else None)
     who = _who(dict(row))
     by = html.escape(c.from_user.first_name or str(c.from_user.id))
     if approve:
@@ -245,12 +248,15 @@ async def users_manage(c: CallbackQuery, bot: Bot, pool: asyncpg.Pool) -> None:
                  decided_at=now(), decided_by=$2 WHERE tg_id=$1 AND status='approved' RETURNING role""",
             tg_id, c.from_user.id)
         note = f"Yangi rol: {ROLE_NAMES[row['role']]}" if row else "Topilmadi"
+        if row:
+            await bot_commands.set_for(bot, tg_id, row["role"])
     else:
         row = await pool.fetchrow(
             """UPDATE users SET status='revoked', decided_at=now(), decided_by=$2
                WHERE tg_id=$1 AND status='approved' RETURNING tg_id""", tg_id, c.from_user.id)
         note = "Kirish bekor qilindi" if row else "Topilmadi"
         if row:
+            await bot_commands.set_for(bot, tg_id, None)
             try:
                 await bot.send_message(tg_id, "🚫 Botdan foydalanish huquqingiz bekor qilindi.")
             except Exception:  # noqa: BLE001
@@ -574,6 +580,7 @@ async def run_bot(pool: asyncpg.Pool) -> None:
     if _DP is None:                  # router faqat bir marta ulanadi (qayta urinishlarda ham)
         _DP = Dispatcher()
         _DP.include_router(bot_elon.router)
+        _DP.include_router(bot_commands.router)
         _DP.include_router(router)
         _DP.include_router(bot_stock.router)
         _DP.include_router(bot_matrix.router)
@@ -591,6 +598,7 @@ async def run_bot(pool: asyncpg.Pool) -> None:
                     menu_button=MenuButtonWebApp(text="Savdo", web_app=WebAppInfo(url=config.WEBAPP_URL)))
             except Exception as e:  # noqa: BLE001
                 log.warning("Menu tugmasini o'rnatib bo'lmadi (WEBAPP_URL=%r): %s", config.WEBAPP_URL, e)
+        await bot_commands.setup(bot, pool)          # «/» bosilganda chiqadigan buyruqlar ro'yxati (rolga qarab)
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, handle_signals=False)
     finally:
