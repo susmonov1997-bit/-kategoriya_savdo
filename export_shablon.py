@@ -187,21 +187,67 @@ def _col_dims(ws) -> dict:
     return out
 
 
-def _style(cell):
-    return {"font": copy(cell.font), "fill": copy(cell.fill), "border": copy(cell.border),
-            "alignment": copy(cell.alignment), "number_format": cell.number_format}
+def _theme_colors(tpl) -> list[str]:
+    """Shablon mavzusi ranglari Excel tartibida: 0 lt1, 1 dk1, 2 lt2, 3 dk2, 4–9 accent1–6."""
+    import re
+    t = tpl.loaded_theme
+    t = t.decode("utf-8", "ignore") if isinstance(t, bytes) else (t or "")
+    def one(tag, dflt):
+        m = re.search(fr"<a:{tag}>\s*<a:(?:srgbClr val|sysClr [^>]*lastClr)=\"([0-9A-Fa-f]{{6}})\"", t)
+        return m.group(1) if m else dflt
+    return [one("lt1", "FFFFFF"), one("dk1", "000000"), one("lt2", "E7E6E6"), one("dk2", "44546A"),
+            one("accent1", "4472C4"), one("accent2", "ED7D31"), one("accent3", "A5A5A5"), one("accent4", "FFC000"),
+            one("accent5", "5B9BD5"), one("accent6", "70AD47")]
 
 
-def _cell(ws, v, st):
-    from openpyxl.cell import WriteOnlyCell
-    c = WriteOnlyCell(ws, v)
-    c.font, c.fill, c.border, c.alignment, c.number_format = st["font"], st["fill"], st["border"], st["alignment"], st["number_format"]
-    return c
+def _rgb(color, theme) -> str | None:
+    """openpyxl Color → «#RRGGBB» (mavzu rangi + tint ham)."""
+    import colorsys
+    if color is None:
+        return None
+    try:
+        if color.type == "rgb" and isinstance(color.rgb, str) and len(color.rgb) >= 6:
+            return "#" + color.rgb[-6:]
+        if color.type == "theme" and color.theme is not None and color.theme < len(theme):
+            h = theme[color.theme]
+            r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+            hh, ll, ss = colorsys.rgb_to_hls(r, g, b)
+            tint = color.tint or 0
+            ll = ll * (1 + tint) if tint < 0 else ll * (1 - tint) + tint
+            r, g, b = colorsys.hls_to_rgb(hh, ll, ss)
+            return "#%02X%02X%02X" % (round(r * 255), round(g * 255), round(b * 255))
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _fmt(cell, theme, **extra) -> dict:
+    """Shablon katagining bezagi — xlsxwriter formati uchun."""
+    f, fl, al = cell.font, cell.fill, cell.alignment
+    d = {"font_name": f.name or "Calibri", "font_size": f.sz or 11, "bold": bool(f.b), "italic": bool(f.i)}
+    fc = _rgb(f.color, theme)
+    if fc and fc != "#000000":
+        d["font_color"] = fc
+    if fl is not None and fl.fill_type == "solid":
+        bg = _rgb(fl.fgColor, theme)
+        if bg:
+            d["bg_color"] = bg
+    if al.horizontal:
+        d["align"] = {"centerContinuous": "center_across"}.get(al.horizontal, al.horizontal)
+    if al.vertical:
+        d["valign"] = {"center": "vcenter"}.get(al.vertical, al.vertical)
+    if al.wrap_text:
+        d["text_wrap"] = True
+    if cell.number_format and cell.number_format != "General":
+        d["num_format"] = cell.number_format
+    d.update(extra)
+    return d
 
 
 def build_shablon(data: dict, cat_ids: list[int]) -> bytes:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
+    """xlsxwriter bilan (umumiy satrlar jadvali, tez va ixcham): 1-varaq — shablon, 2 — filial, 3 — ombor qoldiqlari.
+    Har varaqda sarlavha ustida «Промежуточный итог» — SUBTOTAL(9, …): filtrga qarab jamlanadi."""
+    import xlsxwriter
     try:
         import base64
         from shablon_tpl import DATA
@@ -209,123 +255,126 @@ def build_shablon(data: dict, cat_ids: list[int]) -> bytes:
     except Exception:  # noqa: BLE001
         tpl = load_workbook(TEMPLATE) if TEMPLATE.exists() else _blank()
     t = tpl.active
-    ncol = 11 + (len(WH_ORDER) + 1) * _BLK
-    S = {(r, c): _style(t.cell(r, _old_col(c))) for r in (2, 3, 4, FIRST) for c in range(1, ncol + 1)}
-    dims = _col_dims(t)
-    wb = Workbook(write_only=True)
-    wb.loaded_theme = tpl.loaded_theme                         # shablon ranglari (mavzu) aynan saqlanadi
-    ws = wb.create_sheet("Лист1")
+    theme = _theme_colors(tpl)
+    buf = io.BytesIO()
+    wb = xlsxwriter.Workbook(buf, {"in_memory": True, "strings_to_numbers": False, "strings_to_formulas": False})
+    cache: dict = {}
+
+    def F(d: dict):
+        k = tuple(sorted(d.items()))
+        if k not in cache:
+            cache[k] = wb.add_format(d)
+        return cache[k]
     L = get_column_letter
+    nb = len(WH_ORDER)
+    ncol = 11 + (nb + 1) * _BLK                                  # 1-asosli oxirgi ustun
+    HR, IR, D0 = 4, 3, 5                                        # 0-asosli: sarlavha, itog, birinchi ma'lumot
+    n = len(data["rows"])
+    last = D0 + max(n, 1)                                       # Excel'dagi oxirgi ma'lumot qatori (1-asosli)
+    ws = wb.add_worksheet("Лист1")
+    dims = _col_dims(t)
     for c in range(1, ncol + 1):
         w, hid, lvl = dims.get(_old_col(c), (None, False, 0))
-        cd = ws.column_dimensions[L(c)]
-        cd.width = 13 if c == 4 else (w or 9)
-        if c != 4:
-            cd.hidden, cd.outlineLevel = bool(hid), lvl or 0
-    ws.freeze_panes = f"A{FIRST}"
-    # 2–4-qatorlar: belgi, ombor nomlari, sarlavhalar
+        if c == 4:
+            w, hid, lvl = 13, False, 0
+        ws.set_column(c - 1, c - 1, w or 9, None, {"hidden": bool(hid), "level": lvl or 0})
+    ws.set_row(2, 27.75)
+    ws.set_row(HR, 55.5)
     attr_n = data["attr_names"].get(cat_ids[0], []) if len(cat_ids) == 1 else []
-    r2, r3, r4 = [], [], []
+    no_sum = {9, 10, 11}                                         # kirim narxi, Доп%, net narx — jamlanmaydi
     for c in range(1, ncol + 1):
         oc = _old_col(c)
-        v2 = t.cell(2, oc).value if c < 12 else None
-        v3 = t.cell(3, oc).value if c < 12 else None
-        if c >= 12 and (c - 12) % _BLK == 0:
-            v3 = t.cell(3, oc).value
+        v2 = t.cell(2, oc).value if c < 12 and c != 4 else None
+        v3 = t.cell(3, oc).value if (c < 12 and c != 4) or (c >= 12 and (c - 12) % _BLK == 0) else None
         if c < 12:
             v4 = "Бренд" if c == 4 else t.cell(4, oc).value
             if 5 <= c <= 7 and c - 5 < len(attr_n):
                 v4 = attr_n[c - 5]
-            if c == 4:
-                v2 = v3 = None
         else:
             j = (c - 12) % _BLK
             v4 = t.cell(4, oc).value if j < _BLK_OLD else _SALES_H[j - _BLK_OLD]
-        r2.append(_cell(ws, v2, S[(2, c)]))
-        r3.append(_cell(ws, v3, S[(3, c)]))
-        r4.append(_cell(ws, v4, S[(4, c)]))
-    ws.append([])
-    ws.append(r2)
-    ws.append(r3)
-    ws.append(r4)
-    nb = len(WH_ORDER)
+        ws.write(1, c - 1, v2, F(_fmt(t.cell(2, oc), theme)))
+        ws.write(2, c - 1, v3, F(_fmt(t.cell(3, oc), theme)))
+        ws.write(HR, c - 1, v4, F(_fmt(t.cell(4, oc), theme)))
+        if c >= 12 and n:
+            ws.write_formula(IR, c - 1, f"=SUBTOTAL(9,{L(c)}{D0 + 1}:{L(c)}{last})",
+                             F(_fmt(t.cell(FIRST, oc), theme, bold=True, num_format="#,##0")))
+        elif c == 3 and n:
+            ws.write(IR, c - 1, "Промежуточный итог", F(_fmt(t.cell(FIRST, oc), theme, bold=True, align="right")))
+    dfmt = {c: F(_fmt(t.cell(FIRST, _old_col(c)), theme)) for c in range(1, ncol + 1)}
+    dfmt[9] = dfmt[11] = F(_fmt(t.cell(FIRST, 8), theme, num_format="#,##0.00"))
+    dfmt[10] = F(_fmt(t.cell(FIRST, 9), theme, num_format="0.0%"))
     for k, r in enumerate(data["rows"]):
-        i = FIRST + k
-        vals = {2: r["cat"], 3: r["name"], 4: r["brand"], 5: r["attrs"][0], 6: r["attrs"][1], 7: r["attrs"][2],
-                8: "матричный" if r["mx"] else "нематричный", 9: round(r["price"], 2) if r["price"] else None,
-                10: r["pct"] or 0, 11: f"=I{i}*(1-J{i})"}
+        i0 = D0 + k
+        i = i0 + 1                                              # Excel qator raqami
+        put = lambda c, v: ws.write(i0, c - 1, v, dfmt[c])  # noqa: E731
+        for c, v in ((2, r["cat"]), (3, r["name"]), (4, r["brand"]), (5, r["attrs"][0]), (6, r["attrs"][1]),
+                     (7, r["attrs"][2]), (8, "матричный" if r["mx"] else "нематричный"),
+                     (9, round(r["price"], 2) if r["price"] else None), (10, r["pct"] or 0)):
+            if v is not None:
+                put(c, v)
+        ws.write_formula(i0, 10, f"=I{i}*(1-J{i})", dfmt[11])
         for w in range(nb):
             c0 = 12 + w * _BLK
             wq, bq, nbr, nm, s90, s30, s15 = r["w"][w]
-            vals.update({c0: wq or 0, c0 + 1: bq or 0, c0 + 2: nbr or 0, c0 + 3: nm or 0,
-                         c0 + 4: f"={L(c0)}{i}+{L(c0 + 1)}{i}", c0 + 5: round(s90) or 0, c0 + 6: round(s30) or 0,
-                         c0 + 7: round(s15) or 0})
-        t0 = 12 + nb * _BLK                                       # Жами bloki
+            for j, v in enumerate((wq, bq, nbr, nm)):            # 0 — yozilmaydi (fayl ixcham, formulalar 0 deb oladi)
+                if v:
+                    ws.write_number(i0, c0 + j - 1, v, dfmt[c0 + j])
+            ws.write_formula(i0, c0 + 3, f"={L(c0)}{i}+{L(c0 + 1)}{i}", dfmt[c0 + 4])
+            for j, v in enumerate((s90, s30, s15)):
+                if round(v):
+                    ws.write_number(i0, c0 + 4 + j, round(v), dfmt[c0 + 5 + j])
+        t0 = 12 + nb * _BLK
         for j in range(_BLK):
-            if j == 4:
-                vals[t0 + j] = f"={L(t0)}{i}+{L(t0 + 1)}{i}"
-            else:
-                vals[t0 + j] = "=" + "+".join(f"{L(12 + w * _BLK + j)}{i}" for w in range(nb))
-        row = []
-        for c in range(1, ncol + 1):
-            st = S[(FIRST, c)]
-            if c == 10:
-                st = {**st, "number_format": "0.0%"}
-            elif c in (9, 11):
-                st = {**st, "number_format": "#,##0.00"}
-            row.append(_cell(ws, vals.get(c), st))
-        ws.append(row)
-    ws.auto_filter.ref = f"B4:{L(ncol)}{FIRST + max(0, len(data['rows']) - 1)}"
+            f = (f"={L(t0)}{i}+{L(t0 + 1)}{i}" if j == 4
+                 else "=" + "+".join(f"{L(12 + w * _BLK + j)}{i}" for w in range(nb)))
+            ws.write_formula(i0, t0 + j - 1, f, dfmt[t0 + j])
+    ws.freeze_panes(D0, 0)
+    ws.autofilter(HR, 1, D0 + max(n, 1) - 1, ncol - 1)
+    ws.outline_settings(True, False, False, False)
     # 2-varaq: filial qoldiqlari, 3-varaq: ombor qoldiqlari
     P, rate = data["prods"], data["rate"] or 0
-    hf, hb = PatternFill("solid", fgColor="DDE7F5"), Font(bold=True)
+    base = _fmt(t.cell(FIRST, 2), theme)
+    hd = F({**_fmt(t.cell(4, 2), theme)})
+    tx, num, dec = F(base), F({**base, "num_format": "#,##0"}), F({**base, "num_format": "#,##0.00"})
+    itg = F({**base, "bold": True, "num_format": "#,##0"})
 
-    def sheet(title, head, widths, rows, fmts=None):
-        s2 = wb.create_sheet(title)
-        for k, wdt in enumerate(widths, start=1):
-            s2.column_dimensions[L(k)].width = wdt
-        s2.freeze_panes = "A2"
-        from openpyxl.cell import WriteOnlyCell
-        hc = []
-        for h in head:
-            c = WriteOnlyCell(s2, h)
-            c.fill, c.font, c.alignment = hf, hb, Alignment(wrap_text=True, vertical="center")
-            hc.append(c)
-        s2.append(hc)
-        n = 0
-        fmts = fmts or {}
-        for x in rows:
-            if fmts:
-                x = list(x)
-                for k, f in fmts.items():
-                    if x[k] is not None:
-                        c = WriteOnlyCell(s2, x[k])
-                        c.number_format = f
-                        x[k] = c
-            s2.append(x)
-            n += 1
-        s2.auto_filter.ref = f"A1:{L(len(head))}{max(2, n + 1)}"
+    def sheet(title, head, widths, kinds, rows):
+        s2 = wb.add_worksheet(title)
+        for k, wdt in enumerate(widths):
+            s2.set_column(k, k, wdt)
+        s2.set_row(1, 32)
+        for k, h in enumerate(head):
+            s2.write(1, k, h, hd)
+        m = 0
+        for m, x in enumerate(rows, start=2):
+            for k, v in enumerate(x):
+                if v is None:
+                    continue
+                s2.write(m, k, v, num if kinds[k] == "n" else dec if kinds[k] == "d" else tx)
+        end = max(m, 2) + 1
+        for k, kd in enumerate(kinds):
+            if kd in ("n", "d") and head[k].split(",")[0] not in ("Товар ИД",):
+                s2.write_formula(0, k, f"=SUBTOTAL(9,{L(k + 1)}3:{L(k + 1)}{end})", itg)
+        s2.freeze_panes(2, 0)
+        s2.autofilter(1, 0, end - 1, len(head) - 1)
 
-    def prow(pid):
+    def nm(pid):
         p = P.get(pid)
-        return [p["cat"], p["brand"], pid, p["name"]] if p else [None, None, pid, None]
+        return (p["brand"], p["name"]) if p else (None, None)
     sheet("Филиал қолдиқлари",
-          ["Омбор", "Ҳудуд", "Филиал", "Категория", "Бренд", "Товар ИД", "Товар номи", "Статус", "Қолдиқ, дона",
-           "Таннарх, сўм", "Таннарх, $"],
-          [16, 16, 26, 18, 12, 10, 46, 13, 11, 15, 11],
-          ([(x["wh"] or "—").replace(" омбори", ""), x["region"], x["branch"], *prow(x["product_id"]),
-            "матричный" if x["mx"] else "нематричный", round(x["q"]), round(x["c"]),
-            round(x["c"] / rate, 2) if rate and x["c"] else None] for x in data["br"] if x["product_id"] in P),
-          {8: "#,##0", 9: "#,##0", 10: "#,##0.00"})
+          ["Омбор", "Филиал", "Бренд", "Товар ИД", "Товар номи", "Статус", "Қолдиқ, дона", "Таннарх, сўм"],
+          [12, 24, 12, 10, 46, 12, 10, 15], ["t", "t", "t", "i", "t", "t", "n", "n"],
+          ([(x["wh"] or "—").replace(" омбори", ""), x["branch"], *nm(x["product_id"])[:1], x["product_id"],
+            nm(x["product_id"])[1], "матричный" if x["mx"] else "нематричный", round(x["q"]), round(x["c"])]
+           for x in data["br"] if x["product_id"] in P))
     sheet("Омбор қолдиқлари",
-          ["Омбор", "Категория", "Бренд", "Товар ИД", "Товар номи", "Қолдиқ, дона", "A нарх, $/дона", "Қиймат, $"],
-          [18, 18, 12, 10, 46, 11, 12, 12],
-          ([x["wh"].replace(" омбори", ""), *prow(x["product_id"]), round(x["q"]),
-            round(x["v"] / x["q"], 2) if x["q"] and x["v"] else None, round(x["v"], 2) if x["v"] else None]
-           for x in data["wh"] if x["product_id"] in P),
-          {5: "#,##0", 6: "#,##0.00", 7: "#,##0.00"})
-    buf = io.BytesIO()
-    wb.save(buf)
+          ["Омбор", "Бренд", "Товар ИД", "Товар номи", "Қолдиқ, дона", "A нарх, $/дона", "Қиймат, $"],
+          [12, 12, 10, 46, 10, 12, 12], ["t", "t", "i", "t", "n", "d", "d"],
+          ([x["wh"].replace(" омбори", ""), *nm(x["product_id"])[:1], x["product_id"], nm(x["product_id"])[1],
+            round(x["q"]), round(x["v"] / x["q"], 2) if x["q"] and x["v"] else None, round(x["v"], 2) if x["v"] else None]
+           for x in data["wh"] if x["product_id"] in P))
+    wb.close()
     return buf.getvalue()
 
 

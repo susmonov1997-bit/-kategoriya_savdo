@@ -10,3 +10,4 @@ python-multipart>=0.0.9
 google-auth>=2.29
 requests>=2.31
 rapidfuzz>=3.0
+xlsxwriter>=3.1
