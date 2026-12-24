@@ -4,7 +4,7 @@ Har SKU: kategoriya, nom, 3 ta xususiyat, status (матричный / нема�
 kirim narxi ($/dona: A narx (ombor fayli), bo'lmasa filial tannarxi ÷ kurs), Доп% (qo'shimcha daromad, brend bonusi),
 Нет нархи (formula), va har ombor bo'yicha: ombor qoldig'i, shu ombor filiallari qoldig'i, qoldig'i bor filial soni,
 matritsasida bor filial soni, jami (formula); oxirida — Жами.
-Tovarlar: oxirgi qoldiqda (filial yoki ombor) bor yoki matritsadagi SKU'lar. Asos — shablon_qoldiq.xlsx (bezagi bilan).
+Tovarlar: oxirgi qoldiqda (filial yoki ombor) bor yoki matritsadagi SKU'lar. Asos — shablon_tpl.py (Sanjarbekning shabloni, base64; bezagi bilan).
 """
 from __future__ import annotations
 
@@ -131,7 +131,12 @@ def _blank():
 
 
 def build_shablon(data: dict, cat_ids: list[int]) -> bytes:
-    wb = load_workbook(TEMPLATE) if TEMPLATE.exists() else _blank()
+    try:
+        import base64
+        from shablon_tpl import DATA
+        wb = load_workbook(io.BytesIO(base64.b64decode(DATA)))
+    except Exception:  # noqa: BLE001
+        wb = load_workbook(TEMPLATE) if TEMPLATE.exists() else _blank()
     ws = wb.active
     last_col = ws.max_column
     style = {c: copy(ws.cell(FIRST, c)._style) for c in range(1, last_col + 1)}
