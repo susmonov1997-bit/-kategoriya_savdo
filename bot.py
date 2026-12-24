@@ -94,6 +94,7 @@ async def start(m: Message, pool: asyncpg.Pool) -> None:
         text += "\n\n/status — bazadagi ma'lumotlar holati\n/attrs — kategoriyalar va xususiyatlar"
         text += "\n/kurs — dollar kursi (front marja uchun)"
         text += "\n/qoldiq ART-12 — tovar qayerda qancha bor"
+        text += "\n/shablon — kategoriya bo'yicha qoldiq shabloni (Excel)"
         if acc.is_admin:
             text += "\n/users — foydalanuvchilar va kirish so'rovlari"
             text += "\n/xabar — yuklashdan keyingi xabarlarni o'chirish/yoqish"

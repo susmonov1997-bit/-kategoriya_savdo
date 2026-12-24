@@ -3498,6 +3498,8 @@ async function renderOverview(host) {
       d.regions.map(r => `<button class="li can qr" data-r="${r.id}"><span class="r1"><span class="n">${esc(r.name)}</span><span class="v">${MQ() ? nf0.format(r.stock) + ' dona' : smoney(r.value)}</span></span>
       <span class="m">${dPill(r.days)}<span><b>${nf0.format(r.stock)}</b> dona</span><span>${r.branches} filial</span><span>OOS ${nf0.format(r.oos)}</span></span>${bar(r.days)}</button>`).join(''))}
     </div>
+    <button class="btn mxzx" id="qShb">📋 Shablon (Excel botga) — ${esc(cat().name || "")}</button>
+    <div class="hint">SKU bo'yicha: status (matritsa), kirim narxi, Доп%, net narx va 5 ombor kesimida — ombor / filial qoldig'i, qoldig'i bor va matritsasida bor filial soni. Botda — /shablon.</div>
     <p class="foot">Filiallar — tannarxda (Kirim So'm), omborlar qoldig'i — «A сектор» narxi × kurs (${nf0.format(d.rate || 0)}). Necha kunga yetadi — qoldiq ÷ 30 kunlik o'rtacha savdo. «Kelgani bilan» — omborda + yo'lda + ochiq zakaz (Artel jo'natmalari) ÷ shu ombor filiallarining kunlik savdosi; belgi qizil bo'lsa — kelayotgan tovar ham yo'q. «🚚 Kelayotgan» — yo'lda + ochiq zakaz, «bilan N kunga» — ular kelgandan keyin jami qoldiq necha kunga yetadi.</p>
     </div>`;
   host.querySelectorAll('[data-list]').forEach(b => b.onclick = () => openDetail({list: b.dataset.list}));
@@ -3506,6 +3508,10 @@ async function renderOverview(host) {
   qTreeWire(host);
   $('qWs').onchange = e => { QS.wsort = e.target.value; renderOverview(host); };
   const wx = $('qWxB'); if (wx) wx.onclick = () => stockWhExport(wx, $('qWx').value ? +$('qWx').value : null);
+  const sb = $('qShb'); if (sb) sb.onclick = async () => { const t0 = sb.textContent; sb.disabled = true; sb.textContent = '⏳ Tayyorlanmoqda…';
+    try { const r = await api('stock/shablon', stockFilters()); sb.textContent = `✅ Botga yuborildi (${nf0.format(r.n)} SKU)`; }
+    catch (e) { sb.textContent = '❌ ' + e.message; }
+    setTimeout(() => { sb.disabled = false; sb.textContent = t0; }, 4000); };
   stockHist($('qHist'), {}, null, true);       // jami qoldiq ostida — doim ochiq
   foldWire(host);
   srchWire(host);

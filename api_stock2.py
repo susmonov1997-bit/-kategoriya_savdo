@@ -722,3 +722,35 @@ async def stock_sku_card(req: CardReq, request: Request, user: User = Depends(cu
                 "rec": [[r["rec_date"].isoformat(), r["wh"], r["supplier"], r["q"], unit(r)] for r in rec]}
     payload = {**req.model_dump(mode="json", include=S._SK), "pid": req.pid}
     return await _M().cached(request, user, "stock_card", payload, run)
+
+
+@router.post("/shablon")
+async def stock_shablon(req: StockReq, request: Request, user: User = Depends(current_user)):
+    """Kategoriya bo'yicha qoldiq shabloni (export_shablon.py) — Excel botga yuboriladi. Tanlangan kategoriya(lar)
+    bo'yicha, joy / brend filtrlarisiz (butun tarmoq, 5 ombor)."""
+    import config
+    from aiogram import Bot
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from aiogram.types import BufferedInputFile
+    from export_shablon import build_shablon, caption, file_name, shablon_data
+    async with request.app.state.pool.acquire() as con:
+        cats, _a = await _ctx(con, req, user)
+        if not cats:
+            raise HTTPException(404, "Kategoriya tanlanmagan")
+        data = await shablon_data(con, cats)
+        names = [r[0] for r in await con.fetch("SELECT name FROM categories WHERE id = ANY($1::int[]) ORDER BY name", cats)]
+    if not data["rows"]:
+        raise HTTPException(404, "Bu kategoriyada qoldig'i bor yoki matritsadagi tovar yo'q")
+    label = names[0] if len(names) == 1 else f"{len(names)} ta kategoriya"
+    xlsx = await asyncio.to_thread(build_shablon, data, cats)
+    if not config.BOT_TOKEN:
+        raise HTTPException(503, "Bot sozlanmagan")
+    bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    try:
+        await bot.send_document(user.id, BufferedInputFile(xlsx, filename=file_name(label)), caption=caption(data, label))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
+    finally:
+        await bot.session.close()
+    return {"ok": True, "n": len(data["rows"])}

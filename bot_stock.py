@@ -575,3 +575,55 @@ async def stock_excel_cb(c: CallbackQuery, pool: asyncpg.Pool, bot: Bot) -> None
     except Exception:  # noqa: BLE001
         log.exception("Qoldiq Excel'i yuborilmadi")
         await c.message.answer("❌ Excel'ni tayyorlab bo'lmadi.")
+
+
+# ---------------------------------------------------------------------------
+# /shablon — kategoriya bo'yicha qoldiq shabloni (export_shablon.py): kategoriya tugmadan tanlanadi
+@router.message(Command("shablon"))
+async def shablon_cmd(m: Message, pool: asyncpg.Pool) -> None:
+    if not (await get_access(pool, m.from_user.id)).can_view:
+        return
+    cats = await pool.fetch("""SELECT c.id, c.name, c.grp FROM categories c
+                               WHERE EXISTS (SELECT 1 FROM products p WHERE p.category_id = c.id) ORDER BY c.grp, c.name""")
+    if not cats:
+        await m.answer("Kategoriya yo'q.")
+        return
+    rows, line = [], []
+    for c in cats:
+        line.append(Btn(text=c["name"][:30], callback_data=f"shb:c:{c['id']}"))
+        if len(line) == 2:
+            rows.append(line)
+            line = []
+    if line:
+        rows.append(line)
+    for g in sorted({c["grp"] for c in cats if c["grp"]}):
+        rows.append([Btn(text=f"📦 Butun {g}"[:30], callback_data=f"shb:g:{g}"[:64])])
+    await m.answer("📋 <b>Qoldiq shabloni</b> — kategoriyani tanlang:", reply_markup=_kb(rows))
+
+
+@router.callback_query(F.data.startswith("shb:"))
+async def shablon_pick(c: CallbackQuery, pool: asyncpg.Pool) -> None:
+    if not (await get_access(pool, c.from_user.id)).can_view:
+        await c.answer("Ruxsat yo'q", show_alert=True)
+        return
+    from aiogram.types import BufferedInputFile
+    from export_shablon import build_shablon, caption, file_name, shablon_data
+    _p, kind, val = c.data.split(":", 2)
+    if kind == "c":
+        r = await pool.fetch("SELECT id, name FROM categories WHERE id = $1", int(val))
+    else:
+        r = await pool.fetch("SELECT id, name FROM categories WHERE grp = $1", val)
+    if not r:
+        await c.answer("Kategoriya topilmadi", show_alert=True)
+        return
+    await c.answer("Tayyorlanmoqda…")
+    cats = [x["id"] for x in r]
+    label = r[0]["name"] if kind == "c" else f"Butun {val}"
+    async with pool.acquire() as con:
+        data = await shablon_data(con, cats)
+    if not data["rows"]:
+        await c.message.answer(f"«{esc(label)}» — qoldig'i bor yoki matritsadagi tovar yo'q.")
+        return
+    import asyncio
+    xlsx = await asyncio.to_thread(build_shablon, data, cats)
+    await c.message.answer_document(BufferedInputFile(xlsx, filename=file_name(label)), caption=caption(data, label))
