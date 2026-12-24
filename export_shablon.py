@@ -351,7 +351,7 @@ def build_shablon(data: dict, cat_ids: list[int]) -> bytes:
             for k, v in enumerate(x):
                 if v is None:
                     continue
-                s2.write(m, k, v, num if kinds[k] == "n" else dec if kinds[k] == "d" else tx)
+                s2.write(m, k, v, num if kinds[k] == "n" else dec if kinds[k] in ("d", "p") else tx)
         end = max(m, 2) + 1
         for k, kd in enumerate(kinds):
             if kd in ("n", "d") and head[k].split(",")[0] not in ("Товар ИД",):
@@ -369,9 +369,10 @@ def build_shablon(data: dict, cat_ids: list[int]) -> bytes:
             nm(x["product_id"])[1], "матричный" if x["mx"] else "нематричный", round(x["q"]), round(x["c"])]
            for x in data["br"] if x["product_id"] in P))
     sheet("Омбор қолдиқлари",
-          ["Омбор", "Бренд", "Товар ИД", "Товар номи", "Қолдиқ, дона", "A нарх, $/дона", "Қиймат, $"],
-          [12, 12, 10, 46, 10, 12, 12], ["t", "t", "i", "t", "n", "d", "d"],
-          ([x["wh"].replace(" омбори", ""), *nm(x["product_id"])[:1], x["product_id"], nm(x["product_id"])[1],
+          ["Омбор", "Категория", "Бренд", "Товар ИД", "Товар номи", "Қолдиқ, дона", "A нарх, $/дона", "Қиймат, $"],
+          [12, 18, 12, 10, 46, 10, 12, 12], ["t", "t", "t", "i", "t", "n", "p", "d"],
+          ([x["wh"].replace(" омбори", ""), (P.get(x["product_id"]) or {}).get("cat"), *nm(x["product_id"])[:1],
+            x["product_id"], nm(x["product_id"])[1],
             round(x["q"]), round(x["v"] / x["q"], 2) if x["q"] and x["v"] else None, round(x["v"], 2) if x["v"] else None]
            for x in data["wh"] if x["product_id"] in P))
     wb.close()
