@@ -512,7 +512,17 @@ async def on_document(m: Message, bot: Bot, pool: asyncpg.Pool) -> None:
         await wait.delete()
     except Exception:  # noqa: BLE001
         pass
-    await send_long(m, text)
+    if kind and upload_id:
+        # o'ziga — qisqa natija, tafsilot yig'ilgan (botda guruhlanmaydi: javob har fayl ostida chiqadi)
+        try:
+            from notify import deliver, make_item
+            await deliver(pool, bot, m.chat.id, m.from_user.id, make_item(kind, text, upload_id, doc.file_name, None),
+                          None, "bot", group=False)
+        except Exception:  # noqa: BLE001
+            log.exception("Qisqa hisobot yuborilmadi — to'liq matn yuboriladi")
+            await send_long(m, text)
+    else:
+        await send_long(m, text)
     if kind and upload_id:
         # adminlarga to'liq hisobot, savdo bo'lsa — hammaga "yangilandi" xabari (fonda)
         _bg(broadcast_upload(pool, kind, text, upload_id, m.from_user.id,

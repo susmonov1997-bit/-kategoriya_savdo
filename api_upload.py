@@ -138,7 +138,7 @@ async def _load(pool, job: dict) -> None:
             await pool.execute(
                 "UPDATE uploads SET report = COALESCE(report, '{}'::jsonb) || jsonb_build_object('text', $2::text, "
                 "'via', 'miniapp') WHERE id = $1", upload_id, text)
-            await _notify(job["user_id"], text)
+            await _notify(job["user_id"], text, pool, kind, upload_id, job["file_name"])
             await broadcast_upload(pool, kind, text, upload_id, job["user_id"], job.get("user_name", ""),
                                    "miniapp", job["file_name"])
             if kind in ("sales", "stock_branch", "stock_wh", "branches", "products", "receipts"):
@@ -172,8 +172,10 @@ async def _load(pool, job: dict) -> None:
     release_memory()                                # fayl va DataFrame xotirasi tizimga qaytariladi
 
 
-async def _notify(chat_id: int, text: str) -> None:
-    """Yakuniy hisobotni botga ham yuboradi (xato bo'lsa jim o'tadi)."""
+async def _notify(chat_id: int, text: str, pool=None, kind: str | None = None, upload_id: int | None = None,
+                  file_name: str | None = None) -> None:
+    """Yakuniy hisobotni botga ham yuboradi (xato bo'lsa jim o'tadi): qisqa natija, tafsilot yig'ilgan;
+    15 daqiqa ichidagi Mini App yuklashlari — bitta xabarda."""
     if not config.BOT_TOKEN:
         return
     try:
@@ -182,9 +184,13 @@ async def _notify(chat_id: int, text: str) -> None:
         from aiogram.enums import ParseMode
         bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            from notify import fold_parts
-            for p in fold_parts(text, prefix="📥 Mini App orqali yuklandi\n\n"):
-                await bot.send_message(chat_id, p)
+            from notify import deliver, fold_parts, make_item
+            if pool is not None and kind and upload_id:
+                await deliver(pool, bot, chat_id, chat_id, make_item(kind, text, upload_id, file_name, None),
+                              None, "📥 Mini App")
+            else:
+                for p in fold_parts(text, prefix="📥 Mini App orqali yuklandi\n\n"):
+                    await bot.send_message(chat_id, p)
         finally:
             await bot.session.close()
     except Exception as e:  # noqa: BLE001
