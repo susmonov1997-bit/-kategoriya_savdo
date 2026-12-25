@@ -1220,6 +1220,7 @@ async function load() {
     $('errHost').innerHTML = '';
     DAILY = daily; LIST = {dim: listDim, rows: list.rows};
     renderKpis(sum); renderChart(); renderCatList();
+    if (TAB !== 'Qoldiq') { QS.sigN = null; setTimeout(() => { if (seq === reqSeq.main && !QS.sigN) sigCountLoad(); }, 1500); }
     stockForList(LF, listDim);                 // kartalardagi «📦 qoldiq» qatori (fonda)
     if (TREE && st.mode === 'tree' && !STALE.Qirqim) renderTree();   // Jami kartasidagi o'zgarish % (SUM)
     renderHeader();
@@ -3158,7 +3159,7 @@ function supRules(host, head, wire) {
 // ============================================================ QOLDIQ
 // «Qoldiq» tabi (⚠ Signallar · ▦ Xarita · 📦 Qoldiq) va boshqa tablardagi «📦 qoldiq» qatorlari.
 
-const QS = {mapVal: 'days', view: 'sig', level: null, loc: 'all', limit: 30, rows: 'w', wid: null, mapCat: null,
+const QS = {mapVal: 'days', view: 'ov', level: null, loc: 'all', limit: 30, rows: 'w', wid: null, mapCat: null,
             detail: null, sig: null, map: null, ov: null, seq: 0, scrollY: 0};
 const STK = {list: null, top: null};
 const LV = [{n: 'Tugadi', s: '< 3 kun', i: '🔴'}, {n: 'Tugayapti', s: '< 7 kun', i: '🟠'}, {n: 'Kamaymoqda', s: 'savdo tezlashgan', i: '🟡'}];
@@ -3256,9 +3257,23 @@ function noStock() {
     ? "«📥» bo'limidan filial qoldig'i (Filial, Tovar Id, Qoldiq) va ombor qoldig'i (ID, Омбор, Мижоз учун қолдиқ) fayllarini yuklang — sana fayl nomida bo'lsin (…_17.10.2026.xlsx)."
     : "Administrator qoldiq fayllarini yuklashini kuting."}</div></div>`;
 }
+// tugagan / tugayotgan signallar soni — pastki «Qoldiq» tabi belgisi, «Signal» bo'limi va Umumiy kartasi uchun
+let SIGN_SEQ = 0;
+async function sigCountLoad() {
+  const seq = ++SIGN_SEQ;
+  try {
+    const d = await api('stock/signals', {...stockFilters(), loc: 'all', level: null, limit: 1});
+    if (seq !== SIGN_SEQ) return;
+    QS.sigN = d.counts || {};
+  } catch (e) { return; }
+  const n0 = +(QS.sigN[0] || 0), n1 = +(QS.sigN[1] || 0), k = n => (n >= 10000 ? nf0.format(Math.round(n / 1000)) + 'k' : n >= 1000 ? nf1.format(n / 1000) + 'k' : nf0.format(n));
+  const tb = $('tbQ'); if (tb) { tb.hidden = !n0; tb.textContent = k(n0); }
+  const sn = $('qSigN'); if (sn) sn.textContent = n0 ? ' ' + k(n0) : '';
+  const v = $('qK3v'); if (v) v.textContent = `${nf0.format(n0)} · ${nf0.format(n1)}`;
+}
 async function loadStockTab() {
   STALE.Qoldiq = false;
-  QS.sig = QS.map = QS.ov = QS.ex = QS.sr = QS.exTok = null; QS.exWait = false; QS.hist = {};
+  QS.sig = QS.map = QS.ov = QS.ex = QS.sr = QS.exTok = QS.sigN = null; QS.exWait = false; QS.hist = {};
   if (QS.detail) QS.detail.data = null;      // ochiq ro'yxat/karta ham yangi filtr va davr bilan qayta olinadi
   renderStock();
 }
@@ -3503,13 +3518,16 @@ async function renderOverview(host) {
       <span class="m"><span>filiallarda ${dTxtK(w.br_days)}</span><span>OOS ${nf0.format(w.oos)}</span></span>
       <span class="m"><span>${esc(w.regions.join(', '))}</span></span>${bar(z && z.t + z.o > 0 ? z.days_in : w.days)}</button>`; };
   host.innerHTML = `${linkWarn(d.links)}
-    <div class="qsrch" ${QS.srShow || QS.q ? '' : 'hidden'}><input id="qSrch" class="pkin" type="search" placeholder="🔍 SKU qidirish: model yoki ID" value="${esc(QS.q || '')}" autocomplete="off"><button class="x" id="qSrchX" aria-label="Yopish">✕</button></div>
+    <div class="qsrch"><input id="qSrch" class="pkin" type="search" placeholder="🔍 SKU qidirish: model yoki ID" value="${esc(QS.q || '')}" autocomplete="off"><button class="x" id="qSrchX" aria-label="Yopish">✕</button></div>
     <div id="qSr"></div>
     <div id="qOv">
     <div class="hint qsnap">${snapNote(d.snap)}${x.ship_last ? ` · Artel jo'natmalari ${dm(x.ship_last)} gacha` : ''}</div>
-    <div class="qtot qt2"><div class="r1"><span>Jami qoldiq <b>${MQ() ? nf0.format(t.br_stock + t.wh_stock) + ' dona' : smoney(t.br_value + t.wh_value)}</b></span><span class="pl">${dTxtK(t.days)}</span></div>
-      <div class="g3">${MQ() ? gc('Filiallar', `${nf0.format(t.br_stock)} dona`, smoney(t.br_value)) + gc('Omborlar', `${nf0.format(t.wh_stock)} dona`, smoney(t.wh_value))
-        : gc('Filiallar', smoney(t.br_value), `${nf0.format(t.br_stock)} dona`) + gc('Omborlar', smoney(t.wh_value), `${nf0.format(t.wh_stock)} dona`)}${incCell}</div><div class="qhin" id="qHist"></div></div>
+    <div class="qk4">
+      <div class="c"><span>Jami qoldiq</span><b>${MQ() ? nf0.format(t.br_stock + t.wh_stock) + ' dona' : smoney(t.br_value + t.wh_value)}</b><span>${MQ() ? smoney(t.br_value + t.wh_value) : nf0.format(t.br_stock + t.wh_stock) + ' dona'}</span></div>
+      <div class="c"><span>Kunga yetadi</span><b>${t.days == null ? '—' : nf0.format(Math.round(t.days)) + ' kun'}</b><span>filial ${nf0.format(t.br_stock)} · ombor ${nf0.format(t.wh_stock)} dona</span></div>
+      <button class="c r" id="qK3"><span>🔴 Tugadi / 🟠 tugayapti</span><b id="qK3v">${QS.sigN ? nf0.format(QS.sigN[0] || 0) + ' · ' + nf0.format(QS.sigN[1] || 0) : '…'}</b><span>Signal'da ›</span></button>
+      <div class="c"><span>${inc ? '🚚 Kelayotgan' : '🚫 OOS'}</span><b>${inc ? nf0.format(xt.t + xt.o) + ' dona' : nf0.format(t.oos)}</b><span>${inc ? `yo'lda + zakazda · bilan ${dTxtK(xt.days_in)}` : 'filial×SKU'}</span></div>
+    </div>
     <div class="qfl">
     ${actBlock(x.lists, x.actions, x.zakaz_days)}
     ${catBlock(x.cats)}
@@ -3521,9 +3539,10 @@ async function renderOverview(host) {
     ${foldSec('reg', 'Hududlar', `${d.regions.length} ta · filial qoldig'i, kam qolgani tepada`,
       d.regions.map(r => `<button class="li can qr" data-r="${r.id}"><span class="r1"><span class="n">${esc(r.name)}</span><span class="v">${MQ() ? nf0.format(r.stock) + ' dona' : smoney(r.value)}</span></span>
       <span class="m">${dPill(r.days)}<span><b>${nf0.format(r.stock)}</b> dona</span><span>${r.branches} filial</span><span>OOS ${nf0.format(r.oos)}</span></span>${bar(r.days)}</button>`).join(''))}
+    ${foldSec('hist', '📈 Qoldiq dinamikasi', `${QS.hd || 30} kun · filial + ombor`, '<div class="qhin" id="qHist"></div>')}
     </div>
-    <button class="btn mxzx" id="qShb">📋 Shablon (Excel botga) — ${esc(cat().name || "")}</button>
-    <div class="hint">SKU bo'yicha: status (matritsa), kirim narxi, Доп%, net narx va 5 ombor kesimida — ombor / filial qoldig'i, qoldig'i bor va matritsasida bor filial soni. Botda — /shablon.</div>
+    <button class="btn mxzx" id="qShb">📋 Shablon (Excel botga)</button>
+    <div class="hint">«${esc(cat().name || "")}» bo'yicha. SKU bo'yicha: status (matritsa), kirim narxi, Доп%, net narx va 5 ombor kesimida — ombor / filial qoldig'i, qoldig'i bor va matritsasida bor filial soni. Botda — /shablon.</div>
     <p class="foot">Filiallar — tannarxda (Kirim So'm), omborlar qoldig'i — «A сектор» narxi × kurs (${nf0.format(d.rate || 0)}). Necha kunga yetadi — qoldiq ÷ 30 kunlik o'rtacha savdo. «Kelgani bilan» — omborda + yo'lda + ochiq zakaz (Artel jo'natmalari) ÷ shu ombor filiallarining kunlik savdosi; belgi qizil bo'lsa — kelayotgan tovar ham yo'q. «🚚 Kelayotgan» — yo'lda + ochiq zakaz, «bilan N kunga» — ular kelgandan keyin jami qoldiq necha kunga yetadi.</p>
     </div>`;
   host.querySelectorAll('[data-list]').forEach(b => b.onclick = () => openDetail({list: b.dataset.list}));
@@ -3536,8 +3555,10 @@ async function renderOverview(host) {
     try { const r = await api('stock/shablon', stockFilters()); sb.textContent = `✅ Botga yuborildi (${nf0.format(r.n)} SKU)`; }
     catch (e) { sb.textContent = '❌ ' + e.message; }
     setTimeout(() => { sb.disabled = false; sb.textContent = t0; }, 4000); };
-  stockHist($('qHist'), {}, null, true);       // jami qoldiq ostida — doim ochiq
-  foldWire(host);
+  if (QFOLD.has('hist')) stockHist($('qHist'), {}, null, true);       // dinamika — yig'ilgan bo'limda (ochilganda chiziladi)
+  foldWire(host, k => { if (k === 'hist') stockHist($('qHist'), {}, null, true); });
+  const k3 = $('qK3'); if (k3) k3.onclick = () => { QS.view = 'sig'; QS.detail = null; renderStock(); syncBack(); window.scrollTo(0, 0); };
+  if (!QS.sigN) sigCountLoad();
   srchWire(host);
   if (QS.q && QS.q.length >= 2) stockSearch();
 }
@@ -3722,7 +3743,7 @@ function srchWire(host) {
   let tm = null;
   i.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { QS.q = i.value.trim(); QS.sr = null; QS.srOpen = null; QS.srAll = false; stockSearch(); }, 400); };
   i.onkeydown = e => { if (e.key === 'Enter') { clearTimeout(tm); QS.q = i.value.trim(); QS.sr = null; stockSearch(); i.blur(); } };
-  const x = $('qSrchX'); if (x) x.onclick = () => { QS.q = ''; QS.sr = null; QS.srShow = false; renderOverview(host); };
+  const x = $('qSrchX'); if (x) x.onclick = () => { QS.q = ''; QS.sr = null; renderOverview(host); };
 }
 async function stockSearch() {
   const box = $('qSr'), ov = $('qOv'); if (!box) return;
@@ -3915,15 +3936,6 @@ document.querySelectorAll('#qSeg button[data-v]').forEach(b => b.onclick = () =>
   if (QS.view === b.dataset.v && !QS.detail) return;
   QS.view = b.dataset.v; QS.detail = null; renderStock(); syncBack();
 });
-// 🔍 — SKU qidiruvi (📦 Qoldiq ko'rinishida ochiladi)
-$('qSrBtn').onclick = () => {
-  const showing = QS.view === 'ov' && !QS.detail && (QS.srShow || QS.q);
-  if (showing && !QS.q) { QS.srShow = false; const r = document.querySelector('.qsrch'); if (r) r.hidden = true; return; }
-  QS.srShow = true;
-  if (QS.view !== 'ov' || QS.detail) { QS.view = 'ov'; QS.detail = null; renderStock(); syncBack(); }
-  else { const r = document.querySelector('.qsrch'); if (r) r.hidden = false; }
-  setTimeout(() => { const i = $('qSrch'); if (i) i.focus(); }, 50);
-};
 
 // ============================================================ MATRITSA
 // Google Sheet «Матрица КБТ» (har kuni 06:00) × filial qoldig'i: bajarilish, yo'q/kam, vitrina, omborda bor.

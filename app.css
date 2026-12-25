@@ -1093,3 +1093,13 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 /* kunlik dinamika: bosilganda oyna (ko'p qatorli) */
 .tip.dtip{white-space:normal;width:max-content;max-width:240px;top:2px;padding:8px 10px;line-height:1.45;z-index:3}
 .tip.dtip .up{color:#7EE2A0}.tip.dtip .dn{color:#FF9B9B}.tip.dtip .o{opacity:.75}
+/* Qoldiq: 4 ta asosiy karta, signal soni belgilari (2026-12-25) */
+.qk4{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 4px}
+.qk4 .c{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:9px 11px;display:flex;flex-direction:column;min-width:0;font-size:11.5px;color:var(--muted);text-align:left;border:0;font-family:inherit}
+.qk4 .c b{font-size:18px;color:var(--ink);margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.qk4 .c.r b{color:var(--bad)}.qk4 button.c{cursor:pointer}
+.qfb .qhin{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:8px 10px;margin-bottom:8px}
+.tabbar button{position:relative}
+.tbadge{position:absolute;top:-2px;left:calc(50% + 4px);background:var(--bad);color:#fff;font:700 9.5px var(--font);font-style:normal;border-radius:999px;padding:1px 5px;line-height:1.4;pointer-events:none}
+#qSeg .qsn{color:var(--bad);margin-left:3px}#qSeg button[aria-pressed="true"] .qsn{color:#FFD5D5}
+.qsrch{margin:2px 0 6px}
