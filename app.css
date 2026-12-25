@@ -1093,13 +1093,19 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 /* kunlik dinamika: bosilganda oyna (ko'p qatorli) */
 .tip.dtip{white-space:normal;width:max-content;max-width:240px;top:2px;padding:8px 10px;line-height:1.45;z-index:3}
 .tip.dtip .up{color:#7EE2A0}.tip.dtip .dn{color:#FF9B9B}.tip.dtip .o{opacity:.75}
-/* Qoldiq: 4 ta asosiy karta, signal soni belgilari (2026-12-25) */
-.qk4{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 4px}
-.qk4 .c{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:9px 11px;display:flex;flex-direction:column;min-width:0;font-size:11.5px;color:var(--muted);text-align:left;border:0;font-family:inherit}
-.qk4 .c b{font-size:18px;color:var(--ink);margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* Qoldiq: asosiy kartalar (jami · filial · ombor + 3 kichik), ixcham (2026-12-25) */
+.qk4{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:4px 0}
+.qk4 .c{background:var(--card);border-radius:12px;box-shadow:var(--shadow);padding:7px 9px;display:flex;flex-direction:column;min-width:0;font-size:11px;color:var(--muted);text-align:left;border:0;font-family:inherit;line-height:1.3}
+.qk4 .c b{font-size:15px;color:var(--ink);margin:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.qk4 .c span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qk4 .c.w{grid-column:1/-1;flex-direction:row;gap:6px;padding:8px 10px}
+.qk4 .c.w>div{flex:1;min-width:0;display:flex;flex-direction:column}
+.qk4 .c.w>div+div{border-left:1px solid var(--line);padding-left:8px}
+.qk4 .c.w>div:first-child b{font-size:17px}
 .qk4 .c.r b{color:var(--bad)}.qk4 button.c{cursor:pointer}
-.qfb .qhin{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:8px 10px;margin-bottom:8px}
-.tabbar button{position:relative}
-.tbadge{position:absolute;top:-2px;left:calc(50% + 4px);background:var(--bad);color:#fff;font:700 9.5px var(--font);font-style:normal;border-radius:999px;padding:1px 5px;line-height:1.4;pointer-events:none}
+.qhin.qhc{background:var(--card);border-radius:12px;box-shadow:var(--shadow);padding:6px 9px;margin:0 0 6px}
 #qSeg .qsn{color:var(--bad);margin-left:3px}#qSeg button[aria-pressed="true"] .qsn{color:#FFD5D5}
-.qsrch{margin:2px 0 6px}
+.qsrch{margin:0 0 4px}
+#qOv>.qsnap{margin:2px 2px 2px}
+#qSr:empty{display:none}
+#qBody{gap:7px}#qOv{gap:6px}
