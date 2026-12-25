@@ -1090,3 +1090,6 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 .pkin.nm{border-color:color-mix(in srgb,var(--good) 55%,var(--line))}
 .pkbs .m2{color:var(--muted)}
 .flrec{margin-top:8px;font-size:13px}.flrec .hint{margin-top:3px}
+/* kunlik dinamika: bosilganda oyna (ko'p qatorli) */
+.tip.dtip{white-space:normal;width:max-content;max-width:240px;top:2px;padding:8px 10px;line-height:1.45;z-index:3}
+.tip.dtip .up{color:#7EE2A0}.tip.dtip .dn{color:#FF9B9B}.tip.dtip .o{opacity:.75}

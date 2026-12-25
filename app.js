@@ -610,21 +610,33 @@ let DAILY = null;
 function niceStep(raw) { if (raw <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(raw))); const f = raw / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; }
 function renderChart() {
+  // kunlik ustunlar (+ taqqoslanadigan davrning shu kuni — chiziqcha) va davr boshidan yig'ilib boruvchi ikki chiziq;
+  // bosilsa — shu kun va taqqoslanadigan kun, davr boshidan jami bilan (2026-12-25)
   if (!DAILY) return;
   const m = st.chartMetric, series = DAILY.series, n = series.length, c = cmpRange();
-  const cur = series.map(p => p[m]);
+  const cur = series.map(p => p[m] || 0);
   const pk = 'prev_' + (m === 'amount' ? 'amount' : m === 'margin' ? 'margin' : 'qty');
   const prev = c ? series.map(p => p[pk] || 0) : null;
-  $('legend').innerHTML = `<span><i style="background:var(--accent)"></i>Joriy ${dm(st.from)}–${dm(st.to)}</span>` +
-    (c ? `<span><i style="background:var(--prev)"></i>${CMP_SHORT[st.compare].replace(/^./, x => x.toUpperCase())} ${dm(c[0])}–${dm(c[1])}</span>` : '');
+  const cum = a => { let t = 0; return a.map(v => (t += v)); };
+  const cc = cum(cur), pc = prev ? cum(prev) : null;
+  const pname = c ? CMP_SHORT[st.compare].replace(/^./, x => x.toUpperCase()) : '';
+  $('legend').innerHTML = `<span><i style="background:var(--accent)"></i>Joriy, yig'ilib</span>`
+    + (c ? `<span><i style="background:var(--prev)"></i>${pname}, yig'ilib</span>` : '')
+    + `<span><i style="background:var(--accent);opacity:.3;height:8px"></i>kunlik</span>`
+    + (c ? `<span><i style="background:var(--muted);height:3px"></i>${pname.toLowerCase()} kunlik</span>` : '');
   const host = $('chart');
   if (n < 2) { host.innerHTML = `<div class="empty">Bir kunlik davr uchun dinamika chizilmaydi — 7 kun yoki ko'proq tanlang.</div>`; return; }
-  const W = Math.max(280, host.clientWidth || 340), H = 190, L = 58, R = 18, T = 12, Bm = 24;
+  const W = Math.max(280, host.clientWidth || 340), H = 200, L = 58, R = 10, T = 18, Bm = 24;
   const all = cur.concat(prev || []);
   let lo = Math.min(0, ...all), hi = Math.max(...all, 1);
   const step = niceStep((hi - lo) / 4); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
-  const x = i => L + (W - L - R) * (i / (n - 1));
+  const bw = (W - L - R) / n;
+  const x = i => L + bw * (i + 0.5);
   const y = v => T + (H - T - Bm) * (1 - (v - lo) / (hi - lo));
+  const y0 = y(0);
+  // yig'indi chiziqlari — o'z masshtabida: 0 — kunlik nol chizig'ida, eng kattasi — tepada
+  const cmax = Math.max(...cc.map(Math.abs), ...(pc || []).map(Math.abs), 1);
+  const yc = v => Math.min(H - Bm, y0 - v / cmax * (y0 - T));
   const fmtAx = v => m === 'qty' ? nf0.format(v) : (Math.abs(hi) >= 1e9 ? nf1.format(v / 1e9) + ' mlrd' : nf0.format(v / 1e6) + ' mln');
   let g = '';
   for (let v = lo; v <= hi + step / 2; v += step) {
@@ -632,36 +644,48 @@ function renderChart() {
     g += `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${fmtAx(v)}</text>`;
   }
   const every = Math.ceil(n / 7);
-  for (let i = 0; i < n; i += every) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === n - 1 ? 'end' : 'middle'}" font-size="10" fill="var(--muted)">${dm(series[i].date)}</text>`;
-  const path = arr => arr.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
-  const base = y(Math.max(lo, 0));
+  for (let i = 0; i < n; i += every) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--muted)">${dm(series[i].date)}</text>`;
   const pt = n > 2 && partialDay() && series[n - 1].date === partialDay();      // oxirgi kun — bugun, tugallanmagan
+  const w = Math.max(2, bw * 0.62);
+  let bars = '';
+  for (let i = 0; i < n; i++) {
+    const yy = y(cur[i]), top = Math.min(yy, y0), h = Math.max(1, Math.abs(yy - y0));
+    bars += `<rect class="db" data-i="${i}" x="${(x(i) - w / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5"
+      fill="var(--accent)" fill-opacity="${pt && i === n - 1 ? '.12' : '.24'}"${pt && i === n - 1 ? ' stroke="var(--accent)" stroke-opacity=".5" stroke-dasharray="2 2"' : ''}/>`;
+    if (prev) bars += `<line x1="${(x(i) - w / 2).toFixed(1)}" x2="${(x(i) + w / 2).toFixed(1)}" y1="${y(prev[i]).toFixed(1)}" y2="${y(prev[i]).toFixed(1)}" stroke="var(--muted)" stroke-width="2" stroke-linecap="round"/>`;
+  }
+  const path = (arr, f) => arr.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${f(v).toFixed(1)}`).join('');
+  const sm = v => m === 'qty' ? nf0.format(v) : money(v);
+  const lab = (v, yy, cls, below) => `<text x="${W - R}" y="${(below ? yy + 13 : yy - 6).toFixed(1)}" text-anchor="end" font-size="11" ${cls}>${sm(v)}</text>`;
+  const cy = yc(cc[n - 1]), py = pc ? yc(pc[n - 1]) : null, below = py != null && py < cy;   // yorliqlar bir-birining ustiga tushmasin
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kunlik dinamika">
-    ${g}
-    <path d="${path(cur)}L${x(n - 1)},${base}L${x(0)},${base}Z" fill="var(--accent)" fill-opacity=".08"/>
-    ${prev ? `<path d="${path(prev)}" fill="none" stroke="var(--prev)" stroke-width="2" stroke-linejoin="round"/>` : ''}
-    ${pt ? `<path d="${path(cur.slice(0, n - 1))}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-      <path d="M${x(n - 2)},${y(cur[n - 2])}L${x(n - 1)},${y(cur[n - 1])}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 3"/>
-      <circle cx="${x(n - 1)}" cy="${y(cur[n - 1])}" r="4" fill="var(--card)" stroke="var(--accent)" stroke-width="2"/>`
-    : `<path d="${path(cur)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-    <circle cx="${x(n - 1)}" cy="${y(cur[n - 1])}" r="4" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/>`}
-    <g id="hov" visibility="hidden"><line id="hl" y1="${T}" y2="${H - Bm}" stroke="var(--muted)" stroke-width="1"/>
+    ${g}${bars}
+    ${pc ? `<path d="${path(pc, yc)}" fill="none" stroke="var(--prev)" stroke-width="2.2" stroke-linejoin="round"/>` : ''}
+    <path d="${path(cc, yc)}" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linejoin="round"/>
+    <circle cx="${x(n - 1)}" cy="${cy}" r="3.5" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/>
+    ${lab(cc[n - 1], cy, 'font-weight="700" fill="var(--accent)"', below)}
+    ${pc ? lab(pc[n - 1], py, 'fill="var(--muted)"', !below) : ''}
+    <g id="hov" visibility="hidden"><rect id="hb" y="${T - 4}" height="${H - Bm - T + 4}" fill="var(--accent)" fill-opacity=".08" rx="2"/>
       <circle id="hc" r="4" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/>
-      ${prev ? '<circle id="hp" r="4" fill="var(--prev)" stroke="var(--card)" stroke-width="2"/>' : ''}</g>
+      ${pc ? '<circle id="hp" r="4" fill="var(--prev)" stroke="var(--card)" stroke-width="2"/>' : ''}</g>
     <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="hit"/>
-  </svg><div class="tip" hidden id="tip"></div>`;
+  </svg><div class="tip dtip" hidden id="tip"></div>`;
   const svg = host.querySelector('svg'), tip = host.querySelector('#tip'), hov = svg.querySelector('#hov');
   const fmtV = v => m === 'qty' ? nf0.format(v) + ' dona' : money(v);
+  const pct = (a, b) => (b ? (() => { const d = (a / b - 1) * 100; return ` <span class="${d >= 0 ? 'up' : 'dn'}">(${d >= 0 ? '+' : ''}${nf0.format(d)}%)</span>`; })() : '');
+  const mname = {amount: 'savdo', margin: 'gross', qty: 'dona'}[m] || '';
   const move = ev => {
     const rect = svg.getBoundingClientRect(); const px = (ev.clientX - rect.left) * W / rect.width;
-    const i = Math.max(0, Math.min(n - 1, Math.round((px - L) / (W - L - R) * (n - 1))));
+    const i = Math.max(0, Math.min(n - 1, Math.floor((px - L) / bw)));
     hov.setAttribute('visibility', 'visible');
-    for (const a of ['x1', 'x2']) svg.querySelector('#hl').setAttribute(a, x(i));
-    svg.querySelector('#hc').setAttribute('cx', x(i)); svg.querySelector('#hc').setAttribute('cy', y(cur[i]));
-    if (prev) { svg.querySelector('#hp').setAttribute('cx', x(i)); svg.querySelector('#hp').setAttribute('cy', y(prev[i])); }
+    const hb = svg.querySelector('#hb'); hb.setAttribute('x', x(i) - bw / 2); hb.setAttribute('width', bw);
+    svg.querySelector('#hc').setAttribute('cx', x(i)); svg.querySelector('#hc').setAttribute('cy', yc(cc[i]));
+    if (pc) { svg.querySelector('#hp').setAttribute('cx', x(i)); svg.querySelector('#hp').setAttribute('cy', yc(pc[i])); }
     tip.hidden = false;
-    tip.innerHTML = `<b>${dm(series[i].date)}</b> ${fmtV(cur[i])}${pt && i === n - 1 ? ' <i>(kun tugamagan)</i>' : ''}` + (prev ? `<br>${dm(series[i].prev_date)} ${fmtV(prev[i])}` : '');
-    tip.style.left = Math.max(60, Math.min(rect.width - 60, x(i) / W * rect.width)) + 'px';
+    tip.innerHTML = `<b>${dm(series[i].date)}</b> · ${mname}${pt && i === n - 1 ? ' <i>(kun tugamagan)</i>' : ''}<br>Bu kun: <b>${fmtV(cur[i])}</b>`
+      + (prev ? `<br>${pname} ${dm(series[i].prev_date)}: ${fmtV(prev[i])}${pct(cur[i], prev[i])}` : '')
+      + `<br><span class="o">Davr boshidan:</span> <b>${fmtV(cc[i])}</b>` + (pc ? ` · ${pname.toLowerCase()} ${fmtV(pc[i])}${pct(cc[i], pc[i])}` : '');
+    tip.style.left = Math.max(110, Math.min(rect.width - 110, x(i) / W * rect.width)) + 'px';
   };
   const hit = svg.querySelector('#hit');
   hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
