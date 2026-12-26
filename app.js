@@ -1822,6 +1822,37 @@ function uploadFile(file) {
   xhr.onerror = () => { UP = {file_name: file.name, size_mb: sizeMb, status_before: 'upload'}; renderUp('failed', {error: 'Tarmoq xatosi — internetni tekshirib, qayta urinib ko\'ring'}); };
   xhr.send((() => { const fd = new FormData(); fd.append('file', file); return fd; })());
 }
+// ✂️ katta faylni ≤ 20 MB bo'laklarga bo'lish — /api/split (bazaga yozilmaydi, bo'laklar botga keladi)
+function splitFile(file) {
+  const st = $('splitSt'); if (!file || !st) return;
+  const show = h => { st.innerHTML = h; };
+  if (!/\.(xlsx|xlsm)$/i.test(file.name)) return show(`<div class="errbox">Faqat .xlsx fayl</div>`);
+  const mb = +(file.size / 1048576).toFixed(1);
+  if (mb <= 20) return show(`<div class="hint">«${esc(file.name)}» — ${nf1.format(mb)} MB, 20 MB dan kichik: bo'lish shart emas.</div>`);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/split');
+  if (tg && tg.initData) xhr.setRequestHeader('Authorization', 'tma ' + tg.initData);
+  xhr.upload.onprogress = e => { if (e.lengthComputable) show(`<div class="hint">⬆ ${esc(file.name)} · ${nf1.format(mb)} MB · ${Math.round(e.loaded / e.total * 100)}%</div>`); };
+  const done = j => {
+    if (j.status === 'failed') return show(`<div class="errbox">${esc(j.error || 'Xato')}</div>`);
+    const list = (j.parts || []).map((p, i) => `${i < (j.sent || 0) ? '✅' : '⏳'} ${esc(p.name)} · ${nf0.format(p.rows)} qator · ${nf1.format(p.mb)} MB`).join('<br>');
+    if (j.status === 'splitting') return show(`<div class="hint">✂️ Bo'linmoqda… (${nf1.format(j.size_mb)} MB — 1 daqiqagacha)</div>`);
+    show(`<div class="hint">${j.status === 'done' ? `<b>✅ ${j.parts.length} ta bo'lak botga yuborildi</b>` : `📨 Botga yuborilmoqda: ${j.sent || 0}/${j.parts.length}`}<br>${list}</div>`);
+  };
+  const tick = id => setTimeout(async () => {
+    let j; try { j = await api('split/' + id); } catch (e) { return show(`<div class="errbox">${esc(e.message)}</div>`); }
+    done(j); if (j.status === 'splitting' || j.status === 'sending') tick(id);
+  }, 2000);
+  xhr.onload = () => {
+    let r = {}; try { r = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status >= 200 && xhr.status < 300) { done(r); tick(r.id); }
+    else show(`<div class="errbox">${esc(typeof r.detail === 'string' ? r.detail : 'Xato ' + xhr.status)}</div>`);
+  };
+  xhr.onerror = () => show(`<div class="errbox">Tarmoq xatosi — qayta urinib ko'ring</div>`);
+  show(`<div class="hint">⬆ ${esc(file.name)} · ${nf1.format(mb)} MB · 0%</div>`);
+  const fd = new FormData(); fd.append('file', file); xhr.send(fd);
+}
+{ const si = $('splitIn'); if (si) si.onchange = () => { splitFile(si.files[0]); si.value = ''; }; }
 function poll() {
   clearTimeout(upTimer);
   upTimer = setTimeout(async () => {

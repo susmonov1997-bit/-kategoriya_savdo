@@ -364,3 +364,94 @@ async def uploads_history(request: Request, limit: int = 30, user: User = Depend
             "text": r["text"], "error": r["error"], "missing": r["missing"],
         })
     return {"uploads": out}
+
+
+# ---------------------------------------------------------------------------
+# ✂️ Katta faylni ≤ 20 MB bo'laklarga bo'lish (boshqa joyga yuborish uchun) — bazaga yozilmaydi (xlsx_split.py)
+_SPLITS: dict[str, dict] = {}
+
+
+def _split_pub(j: dict) -> dict:
+    return {k: j.get(k) for k in ("id", "status", "file_name", "size_mb", "parts", "error", "sent")}
+
+
+async def _split_run(job: dict) -> None:
+    import re
+    from xlsx_split import LIMIT_MB, split_xlsx
+    out_dir = UPLOAD_DIR / f"split_{job['id']}"
+    out_dir.mkdir(exist_ok=True)
+    try:
+        base = re.sub(r"[^\w\-.]+", "_", Path(job["file_name"]).stem)[:60] or "fayl"
+        parts = await asyncio.to_thread(split_xlsx, job["path"], str(out_dir), base, LIMIT_MB)
+        if not parts:
+            job.update(status="failed", error=f"Fayl {LIMIT_MB} MB dan kichik — bo'lish shart emas")
+            return
+        job.update(status="sending", parts=[{"name": p["name"], "rows": p["rows"], "mb": p["mb"]} for p in parts], sent=0)
+        from aiogram import Bot
+        from aiogram.client.default import DefaultBotProperties
+        from aiogram.enums import ParseMode
+        from aiogram.types import FSInputFile
+        bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        try:
+            for i, p in enumerate(parts, start=1):
+                await bot.send_document(job["user_id"], FSInputFile(p["path"], filename=p["name"]),
+                                        caption=f"✂️ {html_escape(job['file_name'])} — {i}/{len(parts)} · "
+                                                f"{p['rows']:,} qator · {p['mb']} MB".replace(",", " "))
+                job["sent"] = i
+        finally:
+            await bot.session.close()
+        job["status"] = "done"
+    except Exception as e:  # noqa: BLE001
+        log.exception("Faylni bo'lib bo'lmadi")
+        job.update(status="failed", error=(f"Botga yuborib bo'lmadi ({job.get('sent', 0)} tasi ketdi) — botga /start "
+                                           f"bosilganini tekshiring: {e}") if job["status"] == "sending" else f"Bo'lib bo'lmadi: {e}")
+    finally:
+        Path(job["path"]).unlink(missing_ok=True)
+        for f in out_dir.glob("*"):
+            f.unlink(missing_ok=True)
+        out_dir.rmdir()
+        release_memory()
+
+
+def html_escape(s: str) -> str:
+    import html
+    return html.escape(str(s or ""), quote=False)
+
+
+@router.post("/split")
+async def split_upload(file: UploadFile = File(...), user: User = Depends(uploader)):
+    name = file.filename or "fayl.xlsx"
+    if not name.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(422, "Faqat .xlsx fayl qabul qilinadi")
+    if any(j["status"] in ("splitting", "sending") for j in _SPLITS.values()):
+        raise HTTPException(409, "Boshqa fayl hozir bo'linmoqda — biroz kuting")
+    if not config.BOT_TOKEN:
+        raise HTTPException(503, "Bot sozlanmagan")
+    jid = uuid.uuid4().hex[:12]
+    path = UPLOAD_DIR / f"split_{jid}.xlsx"
+    limit = config.MAX_UPLOAD_MB * 1024 * 1024
+    size = 0
+    with path.open("wb") as out:
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit:
+                out.close()
+                path.unlink(missing_ok=True)
+                raise HTTPException(413, f"Fayl {config.MAX_UPLOAD_MB} MB dan katta")
+            out.write(chunk)
+    for k, j in list(_SPLITS.items()):                     # eski natijalar (1 soat)
+        if time.time() - j["created"] > JOB_TTL:
+            _SPLITS.pop(k, None)
+    job = {"id": jid, "status": "splitting", "file_name": name, "size_mb": round(size / 1048576, 1), "path": str(path),
+           "user_id": user.id, "created": time.time(), "parts": [], "sent": 0}
+    _SPLITS[jid] = job
+    _bg(_split_run(job))
+    return _split_pub(job)
+
+
+@router.get("/split/{jid}")
+async def split_status(jid: str, user: User = Depends(uploader)):
+    j = _SPLITS.get(jid)
+    if not j or j["user_id"] != user.id:
+        raise HTTPException(404, "Topilmadi — faylni qayta tanlang")
+    return _split_pub(j)

@@ -1109,3 +1109,7 @@ button.pill2{border:0;font-family:var(--font);cursor:pointer;align-self:flex-end
 #qOv>.qsnap{margin:2px 2px 2px}
 #qSr:empty{display:none}
 #qBody{gap:7px}#qOv{gap:6px}
+/* ✂️ bo'laklash */
+.card.spl{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.card.spl .r{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card.spl .btn{flex:none;padding:7px 12px;font-size:13px;cursor:pointer}

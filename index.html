@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="app.css?v=20261225c">
+<link rel="stylesheet" href="app.css?v=20261227a">
 </head>
 <body>
 <div id="gate" hidden></div>
@@ -47,6 +47,9 @@
     </label>
     <div id="upState"></div>
     <div id="upKsum"></div>
+    <div class="card spl"><div class="r"><b>✂️ Katta faylni bo'laklash</b><label class="btn ghost" for="splitIn">Faylni tanlang</label></div>
+      <span class="hint">20 MB dan katta Excel'ni 20 MB dan oshmaydigan bo'laklarga bo'lib, botga yuboradi (har bo'lakda sarlavha bor). Bazaga yozilmaydi.</span>
+      <input type="file" id="splitIn" accept=".xlsx,.xlsm" hidden><div id="splitSt"></div></div>
     </div>
     <div id="upK" hidden>
       <div id="pkBody"><div class="empty">Yuklanmoqda…</div></div>
@@ -170,6 +173,6 @@
   <button data-t="Qirqim" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 13h6v6h-6zM8 11v5h5" stroke="currentColor" stroke-width="2" fill="none"/></svg>Tahlil</button>
 </nav>
 <div id="sheetHost"></div>
-<script src="app.js?v=20261225c"></script>
+<script src="app.js?v=20261227a"></script>
 </body>
 </html>
