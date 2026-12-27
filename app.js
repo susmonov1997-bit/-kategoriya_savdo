@@ -200,9 +200,13 @@ const CMP_SHORT = {mom: "o'tgan oy", prev: 'oldingi kunlar', yoy: "o'tgan yil", 
 const tashToday = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
 const partialDay = () => (META && META.data_to && META.data_to === tashToday() ? META.data_to : null);
 const fullTo = () => { const p = partialDay(); return p && !st.today && (!META.data_from || addDays(p, -1) >= META.data_from) ? addDays(p, -1) : META.data_to; };
+// oy bo'yicha davr: preset «m:YYYY-MM» — 1-kundan oy oxirigacha (joriy oy — oxirgi ma'lumot kunigacha)
+const monthLabel = k => (k && k.startsWith('m:') ? `${MONTHS[+k.slice(7, 9) - 1]} ${k.slice(2, 6)}` : null);
+const monthEnd = ym => addDays((+ym.slice(5, 7) === 12 ? (+ym.slice(0, 4) + 1) + '-01' : ym.slice(0, 5) + String(+ym.slice(5, 7) + 1).padStart(2, '0')) + '-01', -1);
 function presetRange(k, anchor) {
   const to = anchor || fullTo(), dow = (D(to).getUTCDay() + 6) % 7;          // Du = 0
   const clamp = s => (META.data_from && s < META.data_from ? META.data_from : s);
+  if (k && k.startsWith('m:')) { const ym = k.slice(2), e = monthEnd(ym); return [clamp(ym + '-01'), e < to ? e : to]; }
   if (k === 'week') return [clamp(addDays(to, -dow)), to];
   if (k === 'lweek') { const mon = addDays(to, -dow - 7); return [clamp(mon), addDays(mon, 6)]; }
   if (k === 'month') return [clamp(to.slice(0, 8) + '01'), to];
@@ -210,8 +214,8 @@ function presetRange(k, anchor) {
   if (k === 'lmonth') { const last = addDays(to.slice(0, 8) + '01', -1); return [last.slice(0, 8) + '01', last]; }
   return [clamp(addDays(to, -(+k - 1))), to];
 }
-const periodText = () => (st.preset && PERIOD_NAME[st.preset]) ? PERIOD_NAME[st.preset]
-  : (st.from === st.to ? dm(st.from) : `${dm(st.from)}–${dm(st.to)}`);
+const periodText = () => monthLabel(st.preset) || ((st.preset && PERIOD_NAME[st.preset]) ? PERIOD_NAME[st.preset]
+  : (st.from === st.to ? dm(st.from) : `${dm(st.from)}–${dm(st.to)}`));
 const LOC_DIMS = ['region', 'cluster', 'branch'];
 const prodDims = () => [...attrDims(), ...(cat().extra_dims || []), 'brand', 'status'];
 function renderHeader() {
@@ -219,7 +223,7 @@ function renderHeader() {
   const c = cat();
   $('catBtn').innerHTML = `<span class="tn">${esc(c.name)}</span><span class="car">▾</span>`;
   updMeta();
-  const per = (st.preset && PERIOD_SHORT[st.preset]) || periodText();
+  const per = monthLabel(st.preset) || (st.preset && PERIOD_SHORT[st.preset]) || periodText();
   $('perBtn').innerHTML = `${esc(per)}${st.compare === 'yoy' ? ' · o\'tgan yil' : ''} <span class="car">▾</span>`;
   $('filBtn').innerHTML = `Filtr${nf ? ` <span class="badge">${nf}</span>` : ''}`;
   const segKey = () => (st.metric === 'qty' ? 'qty' : st.cur === 'usd' ? 'usd' : 'amount');
@@ -310,8 +314,17 @@ function openCatSheet() {
 
 function openPeriodSheet() {
   let dPreset = st.preset, dFrom = st.from, dTo = st.to, dCmp = st.compare;
+  let dYear = +(((dPreset || '').startsWith('m:') ? dPreset.slice(2, 6) : (META.data_to || st.to || '').slice(0, 4)) || new Date().getFullYear());
+  const y0 = +(META.data_from || '').slice(0, 4) || dYear, y1 = +(META.data_to || '').slice(0, 4) || dYear;
+  const monthsHtml = () => `<div class="lbl">Oy bo'yicha <span class="hint">— to'liq oy</span></div>
+    <div class="mgrid">${MONTHS.map((n, i) => { const ym = `${dYear}-${String(i + 1).padStart(2, '0')}`, k = 'm:' + ym;
+      const ok = META.data_from && META.data_to && monthEnd(ym) >= META.data_from && ym + '-01' <= META.data_to;
+      const cur = META.data_to && META.data_to.slice(0, 7) === ym;
+      return `<button class="opt2 sm ${dPreset === k ? 'on' : ''}" data-m="${k}" ${ok ? '' : 'disabled'}>${n}${cur ? '<i>joriy</i>' : ''}</button>`; }).join('')}</div>
+    ${y0 < y1 ? `<div class="myr">${dYear > y0 ? `<button class="opt2 sm" data-y="${dYear - 1}">‹ ${dYear - 1}</button>` : '<span></span>'}<b>${dYear}</b>${dYear < y1 ? `<button class="opt2 sm" data-y="${dYear + 1}">${dYear + 1} ›</button>` : '<span></span>'}</div>` : ''}`;
   const body = () => `
     <div class="pgrid">${PERIODS.map(([k, t]) => `<button class="opt2 ${dPreset === k ? 'on' : ''} ${k === 'year' ? 'wide' : ''}" data-k="${k}">${t}</button>`).join('')}</div>
+    ${monthsHtml()}
     <div class="lbl">Ixtiyoriy davr <span class="hint">(ma'lumot: ${dm(META.data_from)}–${dm(META.data_to)})</span></div>
     <div class="dates2"><input type="date" id="pF" value="${dFrom}" min="${META.data_from}" max="${META.data_to}" aria-label="Boshlanish">
       <span>—</span><input type="date" id="pT" value="${dTo}" min="${META.data_from}" max="${META.data_to}" aria-label="Tugash"></div>
@@ -326,6 +339,10 @@ function openPeriodSheet() {
       else if (was === 'year' && dCmp === 'yoy') dCmp = 'mom';
       sb.innerHTML = body(); wire(); });
     sb.querySelectorAll('.opt2[data-c]').forEach(b => b.onclick = () => { dCmp = b.dataset.c; sb.innerHTML = body(); wire(); });
+    sb.querySelectorAll('.opt2[data-m]').forEach(b => b.onclick = () => {
+      dPreset = b.dataset.m; [dFrom, dTo] = presetRange(dPreset); if (dCmp === 'yoy' && st.preset === 'year') dCmp = 'mom';
+      sb.innerHTML = body(); wire(); });
+    sb.querySelectorAll('.opt2[data-y]').forEach(b => b.onclick = () => { dYear = +b.dataset.y; sb.innerHTML = body(); wire(); });
     sb.querySelector('#pF').onchange = e => { if (e.target.value) { dFrom = e.target.value; dPreset = ''; if (dFrom > dTo) dTo = dFrom; sb.innerHTML = body(); wire(); } };
     sb.querySelector('#pT').onchange = e => { if (e.target.value) { dTo = e.target.value; dPreset = ''; if (dTo < dFrom) dFrom = dTo; sb.innerHTML = body(); wire(); } };
   };
@@ -503,20 +520,21 @@ function renderKpis(s) {
   const neg = v => (v < 0 ? ' neg' : '');
   const incPct = C.amount ? C.income / C.amount * 100 : null;
   const pincPct = Pv && Pv.amount ? Pv.income / Pv.amount * 100 : null;
-  const card = (l, v, p, pl, cls = '') => `<div class="kpi"><span class="l">${l}</span><span class="v${cls}">${v}</span>
-    <span class="p">${p}</span>${pl ? `<span class="pl">${pl}</span>` : ''}</div>`;
+  // A varianti (2026-12-27): Savdo (+ dona, o'rtacha narx, qamrov) va Marja (gross, front, qo'shimcha) — 2 ta karta
+  const ch = (v, pp) => (v == null || !isFinite(v) ? '' : `<em class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '▲' : v < 0 ? '▼' : '•'}${nf1.format(Math.abs(v))}${pp ? ' pp' : '%'}</em>`);
+  const cell = (l, v, sub, cls = '') => `<div><span>${l}</span><b class="${cls}">${v}</b>${sub || ''}</div>`;
+  const mcell = (l, v, pc, ppd, dd, cls) => cell(l, v, `<i>${pct(pc)}${Pv ? ' · ' + ch(ppd, true) : ''}</i>${Pv ? `<i>${ch(dd)}</i>` : ''}`, cls);
   $('kpis').innerHTML = `
     <div class="kpi wide hero"><div class="top2"><span class="l">Savdo</span>
       ${Pv ? `<span>${pill(d.amount)} <span class="hint">${cw}: ${money(Pv.amount)}</span></span>` : ''}</div>
-      <span class="v">${money(C.amount)}</span>${heroSpark()}</div>
-    ${card('Gross marja', money(C.margin), `${pct(C.margin_pct)} savdodan`, Pv ? pill(d.margin_pct_pp, true) + pill(d.margin) : '', neg(C.margin))}
-    ${card('Front marja', money(C.gross), `${pct(C.gross_pct)} savdodan`, Pv ? pill(d.gross_pct_pp, true) + pill(d.gross) : '', neg(C.gross))}
-    ${card("Qo'shimcha daromad", money(C.income), `${pct(incPct)} savdodan`,
-           Pv ? (incPct != null && pincPct != null ? pill(incPct - pincPct, true) : '') + pill(d.income) : '')}
-    ${card('Dona', nf0.format(C.qty), C.bonus_qty ? `shundan bonus ${nf0.format(C.bonus_qty)}` : (Pv ? `${cw}: ${nf0.format(Pv.qty)}` : '&nbsp;'), Pv ? pill(d.qty) : '')}
-    ${card("O'rtacha narx", C.avg_price ? money(C.avg_price) : '—', Pv && Pv.avg_price ? `${cw}: ${money(Pv.avg_price)}` : 'bonussiz', Pv ? pill(d.avg_price) : '')}
-    ${card('Qamrov', `${nf0.format(C.skus)} SKU`, `${nf0.format(C.branches)} filial`,
-           Pv ? `<span class="hint">${cw}: ${nf0.format(Pv.skus)} SKU · ${nf0.format(Pv.branches)} filial</span>` : '')}
+      <span class="v">${money(C.amount)}</span>
+      <div class="k3">${cell('Dona', nf0.format(C.qty), `<i>${Pv ? ch(d.qty) : ''}${C.bonus_qty ? `${Pv ? ' · ' : ''}bonus ${nf0.format(C.bonus_qty)}` : ''}</i>`)}
+        ${cell("O'rtacha narx", C.avg_price ? money(C.avg_price) : '—', `<i>${Pv ? ch(d.avg_price) : 'bonussiz'}</i>`)}
+        ${cell('SKU · filial', `${nf0.format(C.skus)} · ${nf0.format(C.branches)}`, Pv ? `<i>${cw} ${nf0.format(Pv.skus)} · ${nf0.format(Pv.branches)}</i>` : '')}</div></div>
+    <div class="kpi wide kmarg"><span class="l">Marja</span>
+      <div class="k3">${mcell('Gross', money(C.margin), C.margin_pct, d.margin_pct_pp, d.margin, neg(C.margin).trim())}
+        ${mcell('Front', money(C.gross), C.gross_pct, d.gross_pct_pp, d.gross, neg(C.gross).trim())}
+        ${mcell("Qo'shimcha", money(C.income), incPct, incPct != null && pincPct != null ? incPct - pincPct : null, d.income, '')}</div></div>
     ${companyCard(s)}`;
 }
 
