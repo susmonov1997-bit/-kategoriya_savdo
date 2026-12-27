@@ -130,7 +130,7 @@ def _fmt_mln(v: float) -> str:
 
 
 async def load_sales(
-    pool: asyncpg.Pool, data: bytes, file_name: str | None = None, tg_user_id: int | None = None
+    pool: asyncpg.Pool, data: bytes | list[bytes], file_name: str | None = None, tg_user_id: int | None = None
 ) -> SalesLoadReport:
     async with pool.acquire() as con:
         upload_id = await con.fetchval(
@@ -150,9 +150,25 @@ async def load_sales(
         return rep
 
 
-async def _load(con: asyncpg.Connection, data: bytes, upload_id: int) -> SalesLoadReport:
-    df, _ = await asyncio.to_thread(read_sheet_with_header, data, [COL_ID, COL_DATE, COL_BRANCH], 15,
-                                    REQUIRED + OPTIONAL)
+def _read_parts(parts: list[bytes]) -> pd.DataFrame:
+    """Qismlarga bo'lingan fayl (parts.py) — har qism o'qilib, bitta jadvalga qo'shiladi."""
+    dfs = []
+    for i, d in enumerate(parts, start=1):
+        try:
+            x, _ = read_sheet_with_header(d, [COL_ID, COL_DATE, COL_BRANCH], 15, REQUIRED + OPTIONAL)
+        except LoaderError as e:
+            raise LoaderError(f"{i}-qism: {e}") from e
+        dfs.append(x)
+    cols = list(dict.fromkeys(c for x in dfs for c in x.columns))
+    return pd.concat([x.reindex(columns=cols) for x in dfs], ignore_index=True)
+
+
+async def _load(con: asyncpg.Connection, data: bytes | list[bytes], upload_id: int) -> SalesLoadReport:
+    if isinstance(data, list):
+        df = await asyncio.to_thread(_read_parts, data)
+    else:
+        df, _ = await asyncio.to_thread(read_sheet_with_header, data, [COL_ID, COL_DATE, COL_BRANCH], 15,
+                                        REQUIRED + OPTIONAL)
     missing = [c for c in REQUIRED if c not in df.columns]
     if missing:
         raise LoaderError("Majburiy ustun(lar) yo'q: " + ", ".join(missing))

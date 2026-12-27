@@ -65,7 +65,7 @@ def detect_kind(data: bytes) -> str | None:
     return None
 
 
-async def load_any_ex(pool, data: bytes, file_name: str | None, tg_user_id: int | None,
+async def load_any_ex(pool, data: bytes | list[bytes], file_name: str | None, tg_user_id: int | None,
                       finalize: bool = True) -> tuple[str, str, int]:
     """Faylni yuklaydi. Qaytaradi: (tur, HTML hisobot, upload_id). LoaderError tashqariga chiqadi.
     finalize=True — yuklashdan keyin sales_fact kerak bo'lsa qayta quriladi (tekshiruvda — yo'q)."""
@@ -121,7 +121,13 @@ async def _resolve(pool, upload_id: int) -> str:
         return "\n⚠️ Spravochnik saqlandi, lekin kutayotgan savdo/qoldiqni ulashda xato — keyingi yuklashda qayta uriniladi."
 
 
-async def _load_any_ex(pool, data: bytes, file_name: str | None, tg_user_id: int | None) -> tuple[str, str, int]:
+async def _load_any_ex(pool, data: bytes | list[bytes], file_name: str | None, tg_user_id: int | None) -> tuple[str, str, int]:
+    if isinstance(data, list):                       # qismlarga bo'lingan fayl (parts.py) — faqat savdo
+        kind = await asyncio.to_thread(detect_kind, data[0])
+        if kind != "sales":
+            raise LoaderError("Qismlarga bo'lingan fayl faqat savdo fayli uchun birlashtiriladi")
+        r = await sales.load_sales(pool, data, file_name, tg_user_id)
+        return kind, sales.format_report(r), r.upload_id
     kind = await asyncio.to_thread(detect_kind, data)
     if kind == "products":
         r = await products.load_products(pool, data, file_name, tg_user_id)

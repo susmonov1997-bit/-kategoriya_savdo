@@ -1791,6 +1791,8 @@ function renderUp(state, extra) {
   else if (state === 'loading') body = `<div class="pbar indet"><span></span></div><div class="hint">Bazaga yozilmoqda…</div>`;
   else if (state === 'done') body = reportHtml(j.report) + `<div class="hint num">${j.elapsed ?? ''} s · hisobot botga ham yuborildi${j.missing ? " · spravochnikda yo'qlar Excel'i ham botda" : ''}</div>${xl}
     <div class="upbtns"><button class="btn" id="upAgain">Yana fayl yuklash</button><button class="btn primary" id="upGo">Tahlilga o'tish</button></div>`;
+  else if (state === 'part') { const P = j.part || {};
+    body = `<div class="pkok card" style="margin:6px 0">🧩 <b>${P.k}/${P.n} qism qabul qilindi</b><div class="hint">Qolgan qism(lar): <b>${(P.missing || []).join(', ')}</b>. Keyingi qismni tanlang — hammasi kelgach bitta fayl sifatida tekshiriladi va yuklanadi (sanalar ustma-ust yozilmaydi). Qismlar 12 soat saqlanadi.</div></div>`; }
   else if (state === 'failed') body = `<div class="errbox">${esc(j.error || extra?.error || 'Xato')}</div>
     <div class="upbtns"><button class="btn primary" id="upAgain">Boshqa fayl tanlash</button></div>`;
   host.innerHTML = `<div class="upcard">${head}${stepsHtml(state === 'failed' ? (j.status_before || 'checking') : state, state === 'failed')}${body}</div>`;
@@ -1799,7 +1801,7 @@ function renderUp(state, extra) {
   const a = $('upAgain'); if (a) a.onclick = () => { UP = null; renderUp(null); $('drop').hidden = false; };
   const g = $('upGo'); if (g) g.onclick = () => setView('analytics');
   const xb = $('upMissing'); if (xb) xb.onclick = () => sendMissing(xb, `upload/${j.id}/missing`);
-  $('drop').hidden = !['failed', 'done'].includes(state) && !!state;
+  $('drop').hidden = !['failed', 'done', 'part'].includes(state) && !!state;
   if (state === 'done' || state === 'failed') $('drop').hidden = true;
 }
 function uploadFile(file) {

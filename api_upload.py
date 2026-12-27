@@ -63,7 +63,7 @@ class _OneConnection:
 
 def _public(job: dict) -> dict:
     out = {k: job[k] for k in ("id", "status", "file_name", "size_mb", "kind", "kind_name", "report",
-                               "error", "upload_id", "created", "elapsed") if k in job}
+                               "error", "upload_id", "created", "elapsed", "part") if k in job}
     out["missing"] = bool(job.get("missing_xlsx"))
     return out
 
@@ -101,6 +101,18 @@ async def _check(pool, job: dict) -> None:
             raise LoaderError("Fayl turi aniqlanmadi — savdo, tovar spravochnigi, filial spravochnigi "
                               "yoki qo'shimcha daromad % fayli bo'lishi kerak")
         job.update(kind=kind, kind_name=KIND_NAMES[kind])
+        # «…_1-2.xlsx» — qismlarga bo'lingan savdo fayli: hammasi kelguncha saqlab turiladi, keyin bitta fayl bo'lib
+        # tekshiriladi va yuklanadi (aks holda 2-qism 1-qismning sanalarini almashtirib yuborardi)
+        import parts as P
+        pm = P.match(job["file_name"]) if kind == "sales" else None
+        if pm:
+            r = P.put(job["user_id"], job["file_name"], data)
+            job["part"] = {k: r[k] for k in ("base", "k", "n", "have", "missing")}
+            if r["missing"]:
+                job.update(status="part")
+                return
+            job.update(parts=r["paths"], parts_dir=r["dir"], file_name=f"{r['base']}.xlsx ({r['n']} qism)")
+            data = [Path(x).read_bytes() for x in r["paths"]]
         async with _DB_LOCK, pool.acquire() as con:
             tr = con.transaction()
             await tr.start()
@@ -128,9 +140,14 @@ async def _check(pool, job: dict) -> None:
 async def _load(pool, job: dict) -> None:
     t0 = time.time()
     try:
-        data = Path(job["path"]).read_bytes()
+        data = [Path(x).read_bytes() for x in job["parts"]] if job.get("parts") else Path(job["path"]).read_bytes()
         async with _DB_LOCK:
             kind, text, upload_id = await load_any_ex(pool, data, job["file_name"], job["user_id"])
+        data = None
+        if job.get("parts"):
+            import parts as P
+            P.clear(job.get("parts_dir"))                      # qismlar bazaga yozildi — o'chiriladi
+            text = text + f"\n🧩 {len(job['parts'])} ta qism bitta fayl sifatida yuklandi"
         job.update(status="done", report=text, upload_id=upload_id, kind=kind)
         # --- bundan keyingi qadamlar ma'lumot saqlangandan keyin: xato bo'lsa ham yuklash "done" qoladi ---
         try:

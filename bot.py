@@ -8,6 +8,7 @@ import asyncio
 import html
 import io
 import logging
+from pathlib import Path
 
 import asyncpg
 from aiogram import Bot, Dispatcher, F, Router
@@ -507,9 +508,29 @@ async def on_document(m: Message, bot: Bot, pool: asyncpg.Pool) -> None:
         buf = io.BytesIO()
         await bot.download(doc, destination=buf)
         data = buf.getvalue()
+        fname, pdir = doc.file_name, None
+        import parts as P
+        if P.match(doc.file_name):
+            from loaders_dispatch import detect_kind
+            if await asyncio.to_thread(detect_kind, data) == "sales":
+                # «…_1-2.xlsx» — hammasi kelguncha saqlanadi, keyin bitta fayl bo'lib yuklanadi
+                r = P.put(m.from_user.id, doc.file_name, data)
+                if r["missing"]:
+                    try:
+                        await wait.delete()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    await m.answer(f"🧩 <b>{r['k']}/{r['n']} qism qabul qilindi</b> — {html.escape(r['base'])}\n"
+                                   f"Qolgan qism(lar): {', '.join(map(str, r['missing']))}. Hammasi kelgach bitta fayl "
+                                   "sifatida yuklanadi (sanalar ustma-ust yozilmaydi).")
+                    return
+                data, fname, pdir = [Path(x).read_bytes() for x in r["paths"]], f"{r['base']}.xlsx ({r['n']} qism)", r["dir"]
         from api_upload import _DB_LOCK   # Mini App yuklashi bilan bir vaqtda ketmasligi uchun
         async with _DB_LOCK:
-            kind, text, upload_id = await load_any_ex(pool, data, doc.file_name, m.from_user.id)
+            kind, text, upload_id = await load_any_ex(pool, data, fname, m.from_user.id)
+        if pdir:
+            P.clear(pdir)
+            text += f"\n🧩 {len(data)} ta qism bitta fayl sifatida yuklandi"
     except LoaderError as e:
         text = f"❌ Yuklanmadi: {html.escape(str(e), quote=False)}"
     except Exception:  # noqa: BLE001
