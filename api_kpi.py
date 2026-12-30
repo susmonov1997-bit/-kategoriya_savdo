@@ -34,7 +34,9 @@ router = APIRouter(prefix="/api/kpi")
 METRICS = {"ox_usd": "Nematritsa qoldiq, $ (hammasi)", "ox_tusd": "Toza nematritsa, $",
            "ox_musd": "Boshqa joyda matritsada, $", "ox_sku": "Toza nematritsa variant soni"}
 # faqat «Hozirgi holat»da (KPI emas): boshqa joyda matritsadagi variantlar soni
-ALL_VALS = ("ox_usd", "ox_tusd", "ox_musd", "ox_sku", "ox_msku")
+ALL_VALS = ("ox_usd", "ox_tusd", "ox_musd", "ox_sku", "ox_msku",
+            "ox_asku", "ox_qty", "ox_tqty", "ox_mqty")      # hammasi — variant; dona: hammasi / toza / boshqa joyda (2026-12-30)
+CNT = ("ox_sku", "ox_msku", "ox_asku")
 SCOPES = {"b": "Filiallar", "w": "Omborlar", "a": "Filial + ombor"}
 GOALS = {"value": "Oy oxiridagi qiymat", "pct": "% kamayish"}
 
@@ -148,15 +150,17 @@ async def _month_values(con, m0: date, cats: list[int]) -> dict:
     bw, dw = await _dates(con, "stock_wh", m0, m1)
     await ensure_dsum(con, "p", db)
     await ensure_dsum(con, "q", dw)
-    rows = await con.fetch("""SELECT o.kind, o.snap_date, o.category_id, o.product_id, o.usd, COALESCE(o.inmx, false) inmx
+    rows = await con.fetch("""SELECT o.kind, o.snap_date, o.category_id, o.product_id, o.usd, o.qty, COALESCE(o.inmx, false) inmx
                               FROM mx_osku o WHERE o.category_id = ANY($1::int[])
                                 AND ((o.kind = 'b' AND o.snap_date = ANY($2::date[])) OR (o.kind = 'w' AND o.snap_date = ANY($3::date[])))""",
                            cats, db, dw)
     S: dict = defaultdict(dict)                 # (kind, date, cat) → {pid: usd}
+    Q: dict = defaultdict(dict)                 # (kind, date, cat) → {pid: dona}
     Z: dict = defaultdict(set)                  # (kind, date, cat) → «toza» nematritsa tovarlar (hech bir matritsada yo'q)
     known = await mx_known(con, cats)
     for r in rows:
         S[(r["kind"], r["snap_date"], r["category_id"])][r["product_id"]] = r["usd"]
+        Q[(r["kind"], r["snap_date"], r["category_id"])][r["product_id"]] = r["qty"] or 0
         if not r["inmx"] and r["product_id"] not in known:
             Z[(r["kind"], r["snap_date"], r["category_id"])].add(r["product_id"])
     tl = sorted(set(db) | set(dw))
@@ -179,7 +183,15 @@ async def _month_values(con, m0: date, cats: list[int]) -> dict:
                 pw = S.get(("w", at(dw, d), c), {}) if sc in ("w", "a") else {}
                 zb = Z.get(("b", at(db, d), c), set()) if sc in ("b", "a") else set()
                 zw = Z.get(("w", at(dw, d), c), set()) if sc in ("w", "a") else set()
+                qb = Q.get(("b", at(db, d), c), {}) if sc in ("b", "a") else {}
+                qw = Q.get(("w", at(dw, d), c), {}) if sc in ("w", "a") else {}
                 tot = sum(pb.values()) + sum(pw.values())
+                tq = sum(qb.values()) + sum(qw.values())
+                zq = sum(v for k, v in qb.items() if k in zb) + sum(v for k, v in qw.items() if k in zw)
+                V["ox_asku"].append(len(set(pb) | set(pw)))
+                V["ox_qty"].append(tq)
+                V["ox_tqty"].append(zq)
+                V["ox_mqty"].append(tq - zq)
                 tz = sum(v for k, v in pb.items() if k in zb) + sum(v for k, v in pw.items() if k in zw)
                 V["ox_usd"].append(tot)
                 V["ox_tusd"].append(tz)
@@ -188,6 +200,7 @@ async def _month_values(con, m0: date, cats: list[int]) -> dict:
                 V["ox_msku"].append(len((set(pb) - zb) | (set(pw) - zw)))
             for k, v in V.items():
                 out["vals"][(c, sc, k)] = v
+    out["_Q"] = Q
     out["_S"], out["_Z"], out["_db"], out["_dw"], out["_tl"], out["_tls"] = S, Z, db, dw, tl, tls
     out["_cats"] = set(cats)
     return out
@@ -299,6 +312,8 @@ def pid_vals(mv: dict, cat: int, scope: str, metric: str, d) -> dict:
                 out[k] = 1.0
             elif metric == "ox_msku" and not tz:
                 out[k] = 1.0
+            elif metric == "ox_asku":
+                out[k] = 1.0
     return out
 
 
@@ -316,7 +331,7 @@ async def place_vals(con, mv: dict, cat: int, scope: str, metric: str, d) -> dic
             continue
         ver = await _ver_for(con, dd)
         rate = float(await con.fetchval("SELECT rate FROM fx_periods WHERE $1 >= valid_from AND $1 < valid_to", dd) or 0) or 1
-        cnt = metric in ("ox_sku", "ox_msku")
+        cnt = metric in CNT
         if kind == "b":
             rows = await con.fetch("""SELECT b.name, sum(COALESCE(s.cost_uzs, 0))::float8 / $4 v, count(DISTINCT s.product_id) n
                 FROM stock_branch s JOIN branches b ON b.id = s.branch_id
@@ -408,7 +423,8 @@ async def kpi_cat(req: CatReq, request: Request, user: User = Depends(current_us
                 return {"dates": []}
             d0 = tl[-2] if req.cmp == "day" and len(tl) > 1 else tl[0]
             out = {"dates": [d0.isoformat(), tl[-1].isoformat()]}
-            for k, met in (("toza", "ox_tusd"), ("toza_n", "ox_sku"), ("boshqa", "ox_musd"), ("boshqa_n", "ox_msku")):
+            for k, met in (("toza", "ox_tusd"), ("toza_n", "ox_sku"), ("boshqa", "ox_musd"), ("boshqa_n", "ox_msku"),
+                           ("hammasi", "ox_usd"), ("hammasi_n", "ox_asku")):
                 out[k] = await breakdown(con, mv, req.category_id, req.scope, met, d0, tl[-1], places=met.endswith("usd"))
         return out
     return await _M().cached(request, user, "kpi_cat", req.model_dump(), run)
@@ -625,6 +641,7 @@ async def kpi_facts(req: MonthReq, request: Request, user: User = Depends(curren
 
 class FactXReq(MonthReq):
     scope: Literal["b", "w", "a"] = "b"
+    kind: Literal["t", "m", "a"] = "t"          # t — toza, m — boshqa joyda matritsada, a — hammasi
 
 
 @router.post("/facts_export")
@@ -651,12 +668,15 @@ async def kpi_facts_export(req: FactXReq, request: Request, user: User = Depends
         d = tl[-1]
         lb = max([x for x in db if x <= d] or [None]) if db else None
         lw = max([x for x in dw if x <= d] or [None]) if dw else None
-        pids = set()
+        S = mv["_S"]
+        pids, zall = set(), set()
         for c in cats:
-            if req.scope in ("b", "a") and lb:
-                pids |= Z.get(("b", lb, c), set())
-            if req.scope in ("w", "a") and lw:
-                pids |= Z.get(("w", lw, c), set())
+            for kd, dd, on in (("b", lb, req.scope in ("b", "a")), ("w", lw, req.scope in ("w", "a"))):
+                if not on or not dd:
+                    continue
+                allp, z = set(S.get((kd, dd, c), {})), Z.get((kd, dd, c), set())
+                pids |= z if req.kind == "t" else (allp - z) if req.kind == "m" else allp
+                zall |= z
         pl = list(pids)
         info = {r["product_id"]: r for r in await con.fetch(
             """SELECT p.product_id, p.name, p.brand, c.name cat FROM products p JOIN categories c ON c.id = p.category_id
@@ -672,9 +692,10 @@ async def kpi_facts_export(req: FactXReq, request: Request, user: User = Depends
                WHERE s.snap_date = $1 AND s.qty > 0 AND s.product_id = ANY($2::bigint[]) GROUP BY 1""", lw, pl)} if lw else {}
     wb = Workbook()
     ws = wb.active
-    ws.title = "Toza nematritsa"
+    KN = {"t": "Toza nematritsa", "m": "Boshqa joyda matritsada", "a": "Nematritsa (hammasi)"}[req.kind]
+    ws.title = KN[:31]
     ws.append(["Kategoriya", "Brend", "Tovar ID", "Tovar", "Filiallarda, dona", "Filiallar soni", "Omborlarda, dona",
-               "Filiallar (dona)", "Omborlar (dona)"])
+               "Filiallar (dona)", "Omborlar (dona)", "Tur"])
     for c in ws[1]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F6E43")
     rows = sorted(pl, key=lambda p: (info[p]["cat"] if p in info else "", info[p]["brand"] if p in info else "", p))
@@ -682,8 +703,9 @@ async def kpi_facts_export(req: FactXReq, request: Request, user: User = Depends
         i, b, w = info.get(p), br.get(p), wh.get(p)
         ws.append([i["cat"] if i else "", i["brand"] if i else "", p, i["name"] if i else "",
                    round(b["q"]) if b else None, b["n"] if b else None, round(w["q"]) if w else None,
-                   (b["w"] or "")[:1000] if b else "", (w["w"] or "") if w else ""])
-    for k, wd in enumerate([18, 12, 10, 45, 10, 9, 10, 60, 40], 1):
+                   (b["w"] or "")[:1000] if b else "", (w["w"] or "") if w else "",
+                   "toza" if p in zall else "boshqa joyda matritsada"])
+    for k, wd in enumerate([18, 12, 10, 45, 10, 9, 10, 60, 40, 22], 1):
         ws.column_dimensions[get_column_letter(k)].width = wd
     ws.freeze_panes = "E2"
     ws.auto_filter.ref = ws.dimensions
@@ -700,8 +722,8 @@ async def kpi_facts_export(req: FactXReq, request: Request, user: User = Depends
         raise HTTPException(503, "Bot sozlanmagan")
     bot = Bot(config.BOT_TOKEN)
     try:
-        await bot.send_document(user.id, BufferedInputFile(buf.getvalue(), filename=f"Toza_nematritsa_{SCOPES[req.scope].replace(' ', '')}_{d:%d.%m}.xlsx"),
-                                caption=f"🧩 Toza nematritsa variantlari — {len(pl)} ta SKU ({SCOPES[req.scope]})")
+        await bot.send_document(user.id, BufferedInputFile(buf.getvalue(), filename=f"{KN.replace(' ', '_').replace('(', '').replace(')', '')}_{SCOPES[req.scope].replace(' ', '')}_{d:%d.%m}.xlsx"),
+                                caption=f"{ {'t': '🧩', 'm': '↔️', 'a': 'Σ'}[req.kind] } {KN} — {len(pl)} ta SKU ({SCOPES[req.scope]})")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, f"Botga yuborib bo'lmadi — botga /start bosilganini tekshiring ({e})")
     finally:
