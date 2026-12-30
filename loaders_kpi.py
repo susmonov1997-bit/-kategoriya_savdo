@@ -27,12 +27,9 @@ def _metric(v) -> str | None:
     s = _k(v)
     if "variant" in s or "sku" in s or "soni" in s:
         return "ox_sku"
-    if "boshqa" in s or "joyda" in s:
-        return "ox_musd"
-    if "toza" in s:
+    # KPI faqat toza nematritsa bo'yicha (033_kpi_toza.sql): «hammasi» / «boshqa joyda» ham toza $ deb olinadi
+    if "toza" in s or "boshqa" in s or "joyda" in s or "qoldiq" in s or "$" in s or "usd" in s or "nematritsa" in s:
         return "ox_tusd"
-    if "qoldiq" in s or "$" in s or "usd" in s or "nematritsa" in s:
-        return "ox_usd"
     return None
 
 

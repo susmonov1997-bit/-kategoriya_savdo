@@ -4540,6 +4540,9 @@ const KP_MON = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avg
 const kpMonName = m => { const [y, mm] = m.split('-').map(Number); return `${KP_MON[mm - 1]} ${y}`; };
 const kpShift = (m, k) => { const [y, mm] = m.split('-').map(Number), t = y * 12 + mm - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
 const kpCnt = met => met === 'ox_sku' || met === 'ox_msku';
+// izoh (kichik shriftda): KPI — faqat toza nematritsa
+const KP_NOTE = `<div class="kpnote">🧩 <b>Toza nematritsa</b> — qoldig'i bor, lekin <b>hech bir</b> filial matritsasida yo'q tovar (chiqarish / tugatish kerak). KPI shu bo'yicha.
+  <br>Nematritsa <b>(hammasi)</b> = toza + ↔️ <b>boshqa joyda matritsada</b> — shu joy matritsasida yo'q, lekin boshqa filial matritsasida bor (ko'chirish kerak).</div>`;
 const kpV = (met, v) => v == null ? '—' : kpCnt(met) ? nf0.format(Math.round(v)) + ' ta' : usd(v);
 const kpD = (met, v, z) => { if (v == null) return '—'; if (Math.abs(v) < (kpCnt(met) ? 0.5 : 1)) return '±0';
   return (v > 0 ? '+' : '−') + (kpCnt(met) ? nf0.format(Math.round(Math.abs(v))) + (z ? '' : ' ta') : usd(Math.abs(v))); };
@@ -4594,7 +4597,7 @@ async function renderKpi(force) {
     its = [...its].sort((a, b) => sev(b) - sev(a));
     body = `${KP.by === 'own' ? `<button class="tchip back" id="kpOwnBack">‹ Hamma mas'ullar</button><div class="sec"><h2>${esc(KP.owner)}</h2></div>` : ''}
       ${its.length ? `<div class="ksum"><div>KPI<b>${its.length}</b></div><div class="g">yo'lda<b>${n(its, ['on', 'ok'])}</b></div><div class="r">orqada<b>${n(its, ['behind', 'up', 'fail'])}</b></div></div>
-        ${kpList(its, sev)}`
+        ${kpList(its, sev)}${KP_NOTE}`
         : `<div class="hint">${kpMonName(d.month)} uchun KPI hali qo'yilmagan${adm ? ' — pastdagi hozirgi holatdan kategoriyani bosib qo\'yishingiz mumkin' : ''}.</div>`}`;
   }
   host.innerHTML = `${kpNav(d)}${body}
@@ -4754,6 +4757,7 @@ async function renderKpiItem() {
     <div class="kc kc2"><span class="h"><span><b>${esc(x.cat)}</b><small>${esc(KP_MET[m] || x.metric_name)} · ${KP_SC[x.scope]} · ${kpMonName(x.month)}${x.owner ? ' · ' + esc(x.owner) : ''}</small></span><span class="st ${c}">${t}</span></span>
       <span class="n3"><span>${x.start_date ? dm(x.start_date) : 'boshi'}<b>${kpV(m, x.start)}</b></span><span class="cur">bugun<b>${kpV(m, x.cur)}</b></span><span>maqsad<b>${kpV(m, x.target)}</b></span></span>
       <span class="kgap">${gap}${x.left && x.need_day ? ` · qolgan ${x.left} kunda ${kpCnt(m) ? `jami <b>${kpD(m, x.target - x.cur)}</b>` : `kuniga <b>${kpD(m, x.need_day)}</b>`} kerak` : ''}${x.avg7 != null && !kpCnt(m) ? ` · oxirgi kunlar o'rtachasi: <b class="${kpDc(x.avg7)}">${kpD(m, x.avg7)}</b>/kun` : ''}</span></div>
+    ${KP_NOTE}
     <div class="sec"><h2>Kunlik o'zgarish</h2><span class="hint">▼ yashil · ▲ qizil${x.need_day && !kpCnt(m) ? ' · - - kerakli' : ''}</span></div>
     ${bars ? `<div class="kc">${bars}</div>` : `<div class="card"><div class="empty">Oy davomida o'zgarmagan</div></div>`}
     ${byOpts.length ? `<div class="sec"><h2>Oxirgi kunda nima o'zgardi</h2><span class="gsw">${byOpts.map(([k, l]) => `<button data-bdk="${k}" aria-pressed="${(bd[kk] ? kk : 'brand') === k}">${l}</button>`).join('')}</span></div>
@@ -4776,11 +4780,11 @@ function kpBack() { KP.item = null; renderKpi(); window.scrollTo(0, 0); }
 function kpForm(x) {
   const cats = (KP.data && KP.data.cats) || [];
   const F = x && x.id ? {id: x.id, category_id: x.category_id, metric: x.metric, scope: x.scope, goal_type: x.goal_type, goal: x.goal, note: x.note || ''}
-    : {id: null, category_id: (x && x.category_id) || (cats.length ? cats[0].id : null), metric: 'ox_usd', scope: (x && x.scope) || 'b', goal_type: 'value', goal: '', note: ''};
+    : {id: null, category_id: (x && x.category_id) || (cats.length ? cats[0].id : null), metric: 'ox_tusd', scope: (x && x.scope) || 'b', goal_type: 'value', goal: '', note: ''};
   const pill = (name, opts) => `<span class="kpills" data-f="${name}">${opts.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${String(F[name]) === k}">${l}</button>`).join('')}</span>`;
   const host = openSheetBox(`${x && x.id ? '✏️ KPI' : '＋ Yangi KPI'} · ${kpMonName(KP.month)}`, `<div class="kfm">
     <label>Kategoriya<select id="kfCat" class="pkin">${cats.map(c => `<option value="${c.id}" ${c.id === F.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-    <label>Ko'rsatkich${pill('metric', Object.entries(KP_MET))}</label>
+    <label>Ko'rsatkich${pill('metric', [['ox_tusd', KP_MET.ox_tusd], ['ox_sku', KP_MET.ox_sku]])}</label>
     <label>Joy${pill('scope', [['b', 'Filiallar'], ['w', 'Omborlar'], ['a', 'Filial + ombor']])}</label>
     <label>Maqsad turi${pill('goal_type', [['value', 'Oy oxiridagi qiymat'], ['pct', '% kamayish']])}</label>
     <div class="two"><label><span id="kfGl">Maqsad</span><input id="kfGoal" class="pkin" inputmode="decimal" value="${F.goal === '' ? '' : F.goal}"></label>

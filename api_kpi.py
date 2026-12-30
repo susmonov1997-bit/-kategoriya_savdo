@@ -424,7 +424,7 @@ class SaveReq(BaseModel):
     id: int | None = None
     month: str
     category_id: int
-    metric: Literal["ox_usd", "ox_tusd", "ox_musd", "ox_sku"]
+    metric: Literal["ox_tusd", "ox_sku"]
     scope: Literal["b", "w", "a"] = "b"
     goal_type: Literal["value", "pct"]
     goal: float = Field(ge=0)
@@ -509,13 +509,13 @@ def build_xlsx(m0: date, items: list[dict], cats: list[dict]) -> bytes:
         for i in range(8, 12):
             ws.cell(ws.max_row, i).fill = grey
     if not items:          # namuna qatori
-        ws.append([m0.strftime("%Y-%m"), cats[0]["name"] if cats else "", METRICS["ox_usd"], SCOPES["b"], GOALS["value"],
+        ws.append([m0.strftime("%Y-%m"), cats[0]["name"] if cats else "", METRICS["ox_tusd"], SCOPES["b"], GOALS["value"],
                    900000, "namuna — o'chirib, o'zingiznikini yozing"])
     for i, w in enumerate([10, 30, 30, 16, 20, 12, 30, 14, 14, 14, 13], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "A2"
     n = 500
-    for col, vals in (("C", list(METRICS.values())), ("D", list(SCOPES.values())), ("E", list(GOALS.values()))):
+    for col, vals in (("C", [METRICS["ox_tusd"], METRICS["ox_sku"]]), ("D", list(SCOPES.values())), ("E", list(GOALS.values()))):
         dv = DataValidation(type="list", formula1='"' + ",".join(vals) + '"', allow_blank=True)
         ws.add_data_validation(dv)
         dv.add(f"{col}2:{col}{n}")
@@ -570,7 +570,7 @@ async def kpi_export(req: MonthReq, request: Request, user: User = Depends(curre
 class PrevReq(BaseModel):
     month: str
     category_id: int
-    metric: Literal["ox_usd", "ox_tusd", "ox_musd", "ox_sku"]
+    metric: Literal["ox_tusd", "ox_sku"]
 
 
 @router.post("/preview")
