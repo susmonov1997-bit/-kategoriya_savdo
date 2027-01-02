@@ -141,6 +141,33 @@ async def prewarm(app) -> float:
     return time.time() - t0
 
 
+async def _freeze_start(con, m0: date, cats: list[int], S: dict, Z: dict, starts) -> None:
+    """Oy boshidagi «toza» nematritsa tarkibini qotiradi: birinchi hisobda saqlanadi, keyin matritsa o'zgarsa ham
+    boshlang'ich sanadagi tovarlar o'sha holatida tasniflanadi. Keyin paydo bo'lgan tovar (qoldiq qayta yuklansa) —
+    joriy qoida bo'yicha. Boshlang'ich sana o'zgarsa — qayta qotiriladi."""
+    fz = {(r["kind"], r["category_id"]): r for r in await con.fetch(
+        "SELECT kind, category_id, snap_date, pids_all, pids_z FROM kpi_start_z WHERE month = $1", m0)}
+    new = []
+    for kind, sd in starts:
+        if not sd:
+            continue
+        for c in cats:
+            key = (kind, sd, c)
+            r = fz.get((kind, c))
+            if r and r["snap_date"] == sd:
+                alls, zs = set(r["pids_all"]), set(r["pids_z"])
+                cur = Z.get(key, set())
+                Z[key] = {p for p in S.get(key, {}) if (p in zs if p in alls else p in cur)}
+            else:
+                new.append((m0, kind, c, sd, sorted(S.get(key, {})), sorted(Z.get(key, set()))))
+    if new:
+        await con.executemany(
+            """INSERT INTO kpi_start_z (month, kind, category_id, snap_date, pids_all, pids_z) VALUES ($1,$2,$3,$4,$5,$6)
+               ON CONFLICT (month, kind, category_id) DO UPDATE
+               SET snap_date = EXCLUDED.snap_date, pids_all = EXCLUDED.pids_all, pids_z = EXCLUDED.pids_z, frozen_at = now()""",
+            new)
+
+
 async def _month_values(con, m0: date, cats: list[int]) -> dict:
     """Oy uchun: timeline sanalari va {(kat, joy, metric): [qiymat har sanada]}; brendlar uchun tovar to'plamlari ham."""
     from api_matrix import _hist_ready, ensure_dsum
@@ -163,6 +190,7 @@ async def _month_values(con, m0: date, cats: list[int]) -> dict:
         Q[(r["kind"], r["snap_date"], r["category_id"])][r["product_id"]] = r["qty"] or 0
         if not r["inmx"] and r["product_id"] not in known:
             Z[(r["kind"], r["snap_date"], r["category_id"])].add(r["product_id"])
+    await _freeze_start(con, m0, cats, S, Z, (("b", bb), ("w", bw)))
     tl = sorted(set(db) | set(dw))
     start = min([d for d in (bb, bw) if d] or [m0])
     tl = [d for d in tl if d >= start]
